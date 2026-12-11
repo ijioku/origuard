@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+orizen_log.txt
+# Ignore local build folders created by pip install -e .
+*.egg-info/
+build/
+dist/
+

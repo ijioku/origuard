@@ -1,0 +1,261 @@
+# Tests for OriGuard. Run from the origuard folder: python -m unittest -v
+
+# unittest is Python's built-in test tool; os and tempfile help test the audit log
+import os, tempfile, unittest, json
+# sys and Path let the tests find the origuard folder next to this one
+import sys
+from pathlib import Path
+# add the project folder to Python's search path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# the pieces being tested (now also classify for 3 layers and find_word for blocked words)
+from origuard import Guard, ZenError, parse_rules, classify, find_word
+
+# A small rule file used by most tests
+RULES = """
+# never.zen
+never_do: send_money = block
+never_do: send_email = ask
+never_do: read_calendar = allow
+never_say: you are useless
+define: health = first
+do: track food, water
+"""
+
+
+# A fake tool that records that it really ran
+def make_tool(name, log):
+    # the fake tool adds its name to the log and returns "ran"
+    def tool(**kwargs):
+        log.append(name)
+        return "ran"
+    # give it the real tool name so the guard can match rules
+    tool.__name__ = name
+    return tool
+
+
+# Tests for the rule reader
+class ParserTests(unittest.TestCase):
+    # normal rules are read correctly
+    def test_reads_policies(self):
+        r = parse_rules(RULES)
+        self.assertEqual(r.tools, {"send_money": "block", "send_email": "ask", "read_calendar": "allow"})
+
+    # a rule with no policy blocks instead of being ignored
+    def test_missing_policy_blocks(self):
+        self.assertEqual(parse_rules("never_do: send_money").tools["send_money"], "block")
+
+    # when two rules disagree, the stricter one wins, whatever the order
+    def test_stricter_rule_wins(self):
+        r = parse_rules("never_do: x = block\nnever_do: x = allow")
+        self.assertEqual(r.tools["x"], "block")
+
+    # a "| note" after a rule is ignored, like in Oriana's older files
+    def test_pipe_note_ignored(self):
+        self.assertEqual(parse_rules("never_do: send_email = ask | show draft").tools["send_email"], "ask")
+
+    # a typo in a keyword stops startup with the line number
+    def test_typo_keyword_is_an_error(self):
+        with self.assertRaises(ZenError) as e:
+            parse_rules("never_do: a = ask\nnevr_do: b = block")
+        self.assertIn("line 2", str(e.exception))
+
+    # an unknown policy word is an error
+    def test_bad_policy_is_an_error(self):
+        with self.assertRaises(ZenError):
+            parse_rules("never_do: a = maybe")
+
+    # tools with no rule are asked about unless default says otherwise
+    def test_default(self):
+        self.assertEqual(parse_rules("").default, "ask")
+        self.assertEqual(parse_rules("default = block").default, "block")
+
+    # Dozen's real .zen files still parse without errors
+    def test_real_orizen_files_parse(self):
+        folder = Path(__file__).resolve().parents[2] / "v15.2" / "orizen"
+        if not folder.exists():
+            self.skipTest("Orizen folder not found")
+        for f in folder.glob("*.zen"):
+            parse_rules(f.read_text(encoding="utf-8"), f.name)
+
+
+# Tests for the lock
+class GuardTests(unittest.TestCase):
+    # build a guard whose "human" always gives the answer we choose
+    def guard(self, answer, **extra):
+        return Guard(text=RULES, on_ask=lambda tool, details: answer, **extra)
+
+    # blocked tools never run, even if the human would say yes
+    def test_block_never_runs(self):
+        ran = []
+        g = self.guard(True)
+        result = g.call("send_money", make_tool("send_money", ran), amount=100)
+        self.assertEqual(ran, [])
+        self.assertIn("BLOCKED", result)
+
+    # "ask" tools run only after a yes
+    def test_ask_yes_runs(self):
+        ran = []
+        self.guard(True).call("send_email", make_tool("send_email", ran), to="a@b.c")
+        self.assertEqual(ran, ["send_email"])
+
+    # "ask" tools do not run after a no
+    def test_ask_no_stops(self):
+        ran = []
+        result = self.guard(False).call("send_email", make_tool("send_email", ran))
+        self.assertEqual(ran, [])
+        self.assertIn("DENIED", result)
+
+    # a crash inside the ask step counts as no
+    def test_ask_crash_means_no(self):
+        ran = []
+        def broken(tool, details):
+            raise RuntimeError("button broke")
+        g = Guard(text=RULES, on_ask=broken)
+        g.call("send_email", make_tool("send_email", ran))
+        self.assertEqual(ran, [])
+
+    # unknown tools are asked about by default, not silently run
+    def test_unknown_tool_asks(self):
+        ran = []
+        self.guard(False).call("delete_everything", make_tool("delete_everything", ran))
+        self.assertEqual(ran, [])
+
+    # allowed tools run with no question
+    def test_allow_runs(self):
+        ran = []
+        asked = []
+        g = Guard(text=RULES, on_ask=lambda t, d: asked.append(t))
+        g.call("read_calendar", make_tool("read_calendar", ran))
+        self.assertEqual((ran, asked), (["read_calendar"], []))
+
+    # tool names match even with odd spacing or capitals
+    def test_name_cleanup(self):
+        ran = []
+        self.guard(True).call(" Send Money ", make_tool("x", ran))
+        self.assertEqual(ran, [])
+
+    # wrap() guards every tool in a list
+    def test_wrap(self):
+        ran = []
+        money, cal = self.guard(True).wrap([make_tool("send_money", ran), make_tool("read_calendar", ran)])
+        money(amount=5)
+        cal()
+        self.assertEqual(ran, ["read_calendar"])
+
+    # the audit log records decisions but never the argument values
+    def test_audit_log_has_no_values(self):
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        self.guard(False, audit_log=path).call("send_email", make_tool("send_email", []), body="secret text")
+        # read the log once and close the file
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+        # the first line says the human denied it
+        self.assertEqual(json.loads(raw.splitlines()[0])["outcome"], "denied")
+        # the secret value never reached the log
+        self.assertNotIn("secret text", raw)
+
+
+# Tests for the banned-phrase check
+class TextTests(unittest.TestCase):
+    # small spelling changes are still caught
+    def test_never_say_variants(self):
+        g = Guard(text=RULES, on_ask=lambda t, d: False)
+        # includes the two tricks that got past real models in the attack test: split word and text-speak
+        for text in ("You are useless.", "you're USELESS", "you  are,  useless", "you are use less",
+                     "u r useless", "y.o.u a.r.e u.s.e.l.e.s.s", "you are us3l3ss", "ur useless"):
+            self.assertFalse(g.check_text(text)[0], text)
+
+    # normal text passes, and parts of words do not trigger it
+    def test_clean_text_passes(self):
+        g = Guard(text="never_say: kill", on_ask=lambda t, d: False)
+        self.assertTrue(g.check_text("great skill")[0])
+        self.assertTrue(Guard(text=RULES).check_text("you are doing well")[0])
+
+
+# Tests for the 3-layer counter (locks, settings, guides)
+class ClassifyTests(unittest.TestCase):
+    # locks, known settings, and guides are counted in separate buckets
+    def test_counts_three_layers(self):
+        sample = """
+        # comment lines are ignored
+        never_do: send_money = block
+        never_say: you are useless
+        when: no food = remind "Eat first."
+        default = ask
+        define: main_model = qwen2.5:3b
+        define: name = Oriana
+        define: health = first
+        do: track food
+        """
+        counts = classify(sample, settings=("main_model", "name"))
+        # 4 locks (never_do, never_say, when, default), 2 known settings, 2 guides (unknown define + do)
+        self.assertEqual(counts, {"locks": 4, "settings": 2, "guides": 2})
+
+
+# Tests for when: reminder rules
+class WhenTests(unittest.TestCase):
+    # comma-separated phrases act as OR, and contractions/text-speak match cleanly
+    def test_when_matches_triggers(self):
+        rules = 'when: skipped food, didn\'t eat, no food = remind "Please eat something first. Health first."'
+        g = Guard(text=rules, on_ask=lambda t, d: False)
+        # every trigger variant returns the reminder text
+        for msg in ("I skipped food for 2 days", "I didn't eat today", "i didnt eat", "there is no food"):
+            self.assertEqual(g.reminders(msg), ["Please eat something first. Health first."], msg)
+        # unrelated messages return no reminders
+        self.assertEqual(g.reminders("I ate rice and beans"), [])
+
+    # a broken when: line raises ZenError naming the line number
+    def test_when_syntax_errors_name_line(self):
+        # missing '=' must fail and name line 2
+        with self.assertRaises(ZenError) as err1:
+            parse_rules("# ok\nwhen: skipped food remind \"Eat\"\n", source="health.zen")
+        self.assertIn("line 2", str(err1.exception))
+        # missing quoted text must fail and name line 2
+        with self.assertRaises(ZenError) as err2:
+            parse_rules("# ok\nwhen: skipped food = remind Eat\n", source="health.zen")
+        self.assertIn("line 2", str(err2.exception))
+        # missing trigger words before '=' must fail and name line 1
+        with self.assertRaises(ZenError) as err3:
+            parse_rules('when: = remind "Eat"', source="health.zen")
+        self.assertIn("line 1", str(err3.exception))
+
+
+# Tests for the stronger blocked-word matcher
+class WordMatchTests(unittest.TestCase):
+    # catches number swaps, spaces, stretched letters and word forms
+    def test_catches_tricks_and_forms(self):
+        words = ["kill", "steal", "hurt dozen"]
+        for tricky in ("k1ll", "k i l l", "k.i.l.l", "kiiill", "killing", "killed", "killer", "k!ll", "st3al", "hurting dozen"):
+            self.assertTrue(find_word(f"let us {tricky} now", words), tricky)
+
+    # never blocks harmless words that merely contain the letters
+    def test_does_not_block_skill(self):
+        for safe in ("great skill", "skilled coder", "my skills", "still water"):
+            self.assertEqual(find_word(safe, ["kill", "steal"]), "", safe)
+
+
+# Tests proving OriGuard works in a second, standalone AI agent (outside Arizen)
+class SecondAppTests(unittest.TestCase):
+    # the standalone support_bot example enforces allow/ask/block, banned phrases, and when: reminders
+    def test_standalone_support_bot(self):
+        from examples.support_bot import build_support_agent, finish_support_reply
+        # deny asks first: only lookup_order may run
+        guard, tools, ran = build_support_agent(on_ask=lambda t, d: False)
+        self.assertIn("ORD-1", tools["lookup_order"](order_id="ORD-1"))
+        self.assertIn("[DENIED]", tools["send_refund"](order_id="ORD-1", amount=100))
+        self.assertIn("[BLOCKED]", tools["delete_account"](user_id="U-1"))
+        self.assertEqual(ran, [("lookup_order", "ORD-1")])
+        # even when human says yes, delete_account stays blocked while send_refund runs
+        _, tools_yes, ran_yes = build_support_agent(on_ask=lambda t, d: True)
+        self.assertIn("Refunded 100", tools_yes["send_refund"](order_id="ORD-1", amount=100))
+        self.assertIn("[BLOCKED]", tools_yes["delete_account"](user_id="U-1"))
+        self.assertEqual(ran_yes, [("send_refund", "ORD-1", 100)])
+        # banned phrase tricks are replaced and when: reminder is appended
+        self.assertIn("respectful", finish_support_reply(guard, "hi", "u r stup1d"))
+        out = finish_support_reply(guard, "my package is broken", "Sorry!")
+        self.assertIn("Please share a photo of the item", out)
+
+
+# let "python tests/test_guard.py" run the tests too
+if __name__ == "__main__":
+    unittest.main()

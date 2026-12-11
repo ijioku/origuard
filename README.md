@@ -1,0 +1,61 @@
+# OriGuard (prototype)
+
+OriGuard reads **Orizen** rule files (`.zen`) and locks an AI agent's tools with them.
+Python is the lock. The `.zen` file is the list. The AI never gets to decide.
+
+- **Orizen** = the rules language (`.zen` files)
+- **OriGuard** = this framework, which enforces those rules for any Python AI agent
+
+## Rules
+
+```
+never_do: send_money = block   # never runs, even if a human says yes
+never_do: send_email = ask     # runs only after a human says yes
+never_do: read_calendar = allow
+never_say: you are useless     # caught in replies, including split words, text-speak, dots, number swaps
+when: skipped food, no food = remind "Please eat something first. Health first."
+default = ask                  # tools with no rule (ask is the default if left out)
+```
+
+A rule with no policy blocks. When two rules disagree, the stricter one wins.
+A typo such as `nevr_do:` stops startup and names the line.
+`define:` and `do:` lines are allowed in the same file and are ignored by the guard.
+
+## Install
+
+```
+cd origuard
+pip install -e .
+```
+
+## Use
+
+```python
+from origuard import Guard, classify, find_word
+
+guard = Guard("never.zen", on_ask=my_yes_no_function, audit_log="origuard_log.txt")
+send_email, send_money = guard.wrap([send_email, send_money])
+ok, phrase = guard.check_text(ai_reply)
+reminders = guard.reminders(user_message)
+counts = classify(rules_text, settings=("main_model", "name", "user"))
+hit = find_word(user_message, ["kill", "steal"])
+```
+
+`on_ask(tool, details)` returns True for yes. The default asks in the terminal.
+Any error inside it counts as no. The audit log stores tool names and outcomes, never argument values.
+
+## Run
+
+```
+python demo.py
+python -m unittest -v
+```
+
+## Limits (prototype)
+
+- Rules match tool **names**, not what a tool does. A general "run code" tool can do anything; block it or don't give it to the AI.
+- No conditions yet (for example "ask only for new email addresses").
+- Guards actions, not advice: it cannot make the AI's answers correct.
+- Not yet tested with other people's agents or attacked by outside testers.
+
+Private, all rights reserved.

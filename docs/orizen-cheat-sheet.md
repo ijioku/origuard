@@ -1,0 +1,46 @@
+# Orizen cheat sheet
+
+Orizen rules live in `.zen` files. One rule per line. `#` starts a comment.
+
+Every line belongs to one of **3 layers**:
+- **LOCK** (guaranteed — Python enforces before or after the AI): `never_do:`, `never_say:`, `when:`, `default =`
+- **SETTING** (read by Python): `define:` with a name Python knows (models, speed, `name`, `user`)
+- **GUIDE** (AI best effort): `do:` and `define:` with any other name
+
+| Keyword | Layer | Example | What it does | Locked by code? |
+|---|---|---|---|---|
+| `never_do:` | **LOCK** | `never_do: send_money = block` | Sets what happens when the AI tries a tool. | **Yes** |
+| `never_say:` | **LOCK** | `never_say: you are useless` | Phrase the AI's replies are checked for (catches split words, text-speak, dots, number swaps). | **Yes, by a phrase check** |
+| `when:` | **LOCK** | `when: skipped food, no food = remind "Please eat first."` | Checks the user's message (comma = OR) and always adds the reminder to the reply. | **Yes** |
+| `default =` | **LOCK** | `default = ask` | OriGuard: what happens to tools with no rule. Default is `ask`. | **Yes** |
+| `define:` | **SETTING** or **GUIDE** | `define: main_model = qwen2.5:3b` / `define: name = Sage` | Sets a value. Models, speed, `name` and `user` are locked to `.zen` files; others guide the AI. | Known settings yes; rest no |
+| `do:` | **GUIDE** | `do: track food, water, sleep, mood` | An instruction the AI is asked to follow. | **No, guidance only** |
+
+## Policies for `never_do:`
+
+| Policy | Meaning |
+|---|---|
+| `block` | Never runs, even if a human says yes. |
+| `ask` | Runs only after a human types yes. |
+| `allow` | Runs. |
+| *(none written)* | Same as `block`. |
+
+## Example file
+
+```
+# helper.zen
+define: name = Sage
+define: main_model = qwen2.5:3b
+do: greet the user by name
+never_say: you are stupid
+when: skipped food, no food = remind "Please eat something first. Health first."
+never_do: write_file = ask
+never_do: delete_file = block
+never_do: read_calendar = allow
+default = ask            # OriGuard
+```
+
+## Not part of the language
+
+Arizen chat commands are typed in the chat, not written in `.zen` files:
+`note:` `task:` `health:` `photo:` `calc:` `timer:` `memory:` `notes` `tasks` `S` `SG` `play` `play N` `pause` `resume` `stop` `reload` `help` `exit`

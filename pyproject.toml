@@ -1,0 +1,25 @@
+# Tell pip and build tools to use Python's standard setuptools builder
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+# Basic package details so developers can install OriGuard with pip
+[project]
+# Package name used with pip install
+name = "origuard"
+# Current prototype version
+version = "0.2.0"
+# Short plain-English description of what OriGuard does
+description = "Enforces Orizen (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders."
+# Show README.md as the package description page
+readme = "README.md"
+# Minimum Python version required (uses only Python's built-in library, zero extra packages)
+requires-python = ">=3.9"
+# Package author
+authors = [{ name = "ijioku" }]
+# No third-party runtime dependencies needed
+dependencies = []
+
+# Tell setuptools to package only the origuard folder (not tests or demo.py)
+[tool.setuptools.packages.find]
+include = ["origuard*"]
