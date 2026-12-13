@@ -1,3 +1,5 @@
 # the compiled engine, made by npm run build
 *.node
 node_modules/
+dist/
+npm/
