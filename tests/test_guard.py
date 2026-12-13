@@ -256,6 +256,54 @@ class SecondAppTests(unittest.TestCase):
         self.assertIn("Please share a photo of the item", out)
 
 
+# Tests for OriGuard v0.3 argument-level "where" conditions (amount limits, path globs, contains, fail-closed)
+class WhereConditionTests(unittest.TestCase):
+    # numeric thresholds escalate cleanly: allow -> ask -> block (and catch string/unparseable amounts)
+    def test_numeric_thresholds_and_fail_closed(self):
+        rules = """
+        never_do: send_money = allow
+        never_do: send_money where amount > 5000 = ask
+        never_do: send_money where amount > 50000 = block
+        """
+        ran = []
+        guard = Guard(text=rules, on_ask=lambda t, d: False)
+        send_money = guard.wrap([make_tool("send_money", ran)])[0]
+        # small amount runs freely
+        self.assertEqual(send_money(amount=1000), "ran")
+        # medium amount pauses for human approval (denied here)
+        self.assertIn("[DENIED]", send_money(amount=10000))
+        # large amount is permanently blocked even as a string
+        self.assertIn("[BLOCKED]", send_money(amount="99999"))
+        # unparseable non-number fails closed (blocked!) so an AI cannot dodge numeric limits
+        self.assertIn("[BLOCKED]", send_money(amount="all my savings"))
+        self.assertEqual(ran, ["send_money"])
+
+    # wildcard glob patterns block sensitive files like .env while allowing normal project files
+    def test_matches_glob_and_contains(self):
+        rules = """
+        never_do: read_file = allow
+        never_do: read_file where path matches "*.env" = block
+        never_do: send_email = allow
+        never_do: send_email where to contains "@external.com" = ask
+        """
+        ran = []
+        guard = Guard(text=rules, on_ask=lambda t, d: False)
+        read_file, send_email = guard.wrap([make_tool("read_file", ran), make_tool("send_email", ran)])
+        self.assertEqual(read_file(path="C:/dev/app/readme.md"), "ran")
+        self.assertIn("[BLOCKED]", read_file(path="C:/dev/app/.env"))
+        self.assertEqual(send_email(to="team@mycompany.com"), "ran")
+        self.assertIn("[DENIED]", send_email(to="boss@external.com"))
+
+    # broken where syntax refuses to start and reports the exact line number
+    def test_bad_where_syntax_raises_zen_error(self):
+        with self.assertRaises(ZenError) as e:
+            parse_rules("never_do: send_money where amount >> 5000 = block")
+        self.assertIn("line 1", str(e.exception))
+        with self.assertRaises(ZenError) as e2:
+            parse_rules("never_do: send_money where amount > notanumber = block")
+        self.assertIn("line 1", str(e2.exception))
+
+
 # let "python tests/test_guard.py" run the tests too
 if __name__ == "__main__":
     unittest.main()

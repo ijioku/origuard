@@ -1,8 +1,8 @@
 # OriGuard: reads Orizen (.zen) safety rules and locks an AI's tools with them.
 # Python is the lock. The .zen file is the list of rules. The AI never decides.
 
-# json writes audit log lines; re for text cleanup; time for log timestamps
-import json, re, time
+# fnmatch handles wildcard patterns like "*.env"; json writes audit log lines; re for text cleanup; time for log timestamps
+import fnmatch, json, re, time
 # functools.wraps keeps a wrapped tool's real name and help text
 from functools import wraps
 # Path handles file paths on Windows, Mac and Linux
@@ -27,6 +27,8 @@ class Rules:
     def __init__(self):
         # tool name -> "allow" / "ask" / "block"
         self.tools = {}
+        # tool name -> list of (arg_name, operator, expected_value, policy) conditional rules from "where"
+        self.conditions = {}
         # what happens to a tool with no rule: ask a human (safe default)
         self.default = "ask"
         # phrases the AI must never say, already cleaned up for matching
@@ -208,6 +210,70 @@ def _parse_when(body):
     return (phrases, found.group(1).strip()), ""
 
 
+# Operators allowed inside a "where" condition on a never_do: rule
+WHERE_RE = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+(>=|<=|>|<|==|!=|matches|contains)\s+(.+?)\s*$')
+
+
+# Parse one "where arg op value" clause; returns (arg, op, value) or an error message
+def _parse_where(expr):
+    m = WHERE_RE.match(expr)
+    if not m:
+        return None, "invalid where clause (use: where arg > 5000, matches \"*.env\", contains \"text\", == or !=)"
+    arg, op, raw_val = clean_name(m.group(1)), m.group(2).lower(), m.group(3).strip()
+    # Strip matching surrounding quotes if provided
+    if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
+        val = raw_val[1:-1]
+    else:
+        val = raw_val
+    # Numeric operators must have a valid number in the rule itself
+    if op in (">", ">=", "<", "<="):
+        try:
+            val = float(val)
+        except ValueError:
+            return None, f"where '{arg} {op} {raw_val}' needs a number"
+    return (arg, op, val), ""
+
+
+# Check whether a tool's runtime keyword arguments match one parsed "where" condition (fails closed on bad numbers)
+def _match_where(cond, kwargs):
+    arg, op, expected = cond
+    # Match argument name case-insensitively
+    actual = None
+    found = False
+    for k, v in kwargs.items():
+        if clean_name(k) == arg:
+            actual, found = v, True
+            break
+    # Missing argument cannot satisfy a rule unless != check
+    if not found:
+        return op == "!="
+    # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable
+    if op in (">", ">=", "<", "<="):
+        try:
+            num = float(str(actual).replace(",", "").strip())
+        except (ValueError, TypeError):
+            return True
+        if op == ">":
+            return num > expected
+        if op == ">=":
+            return num >= expected
+        if op == "<":
+            return num < expected
+        return num <= expected
+    # String and wildcard comparisons (case-insensitive)
+    s_actual = str(actual).lower()
+    s_exp = str(expected).lower()
+    if op == "matches":
+        return fnmatch.fnmatchcase(s_actual, s_exp)
+    if op == "contains":
+        return s_exp in s_actual
+    if op == "==":
+        return s_actual == s_exp
+    if op == "!=":
+        return s_actual != s_exp
+    return False
+
+
 # Save a tool rule, but never let a later rule make an earlier one weaker
 def _set_rule(rules, tool, policy):
     # look up any rule already saved for this tool
@@ -236,14 +302,29 @@ def parse_rules(text, source="<rules>"):
             body = line[len("never_do:"):].strip()
             # drop a "| note" written after the rule, e.g. "send_email = ask | show draft"
             body = body.split("|", 1)[0]
-            # split "tool = policy" into its two halves (policy may be missing)
-            tool, _, policy = body.partition("=")
-            # clean both halves
-            tool, policy = clean_name(tool), policy.strip().lower()
+            # split "tool [where cond] = policy" into left side and policy (use rpartition so == inside where stays intact)
+            if "=" in body:
+                left, _, policy = body.rpartition("=")
+                # Handle "==" or "!=" or ">=" or "<=" when no trailing "= policy" was written
+                if left.endswith(("=", "!", ">", "<")):
+                    left, policy = body, ""
+            else:
+                left, policy = body, ""
+            # Check if the left side has an argument-level "where" condition
+            where_cond = None
+            where_match = re.split(r"\bwhere\b", left, maxsplit=1, flags=re.IGNORECASE)
+            tool = clean_name(where_match[0])
+            policy = policy.strip().lower()
             # a rule with no tool name is a mistake
             if not tool:
                 errors.append(f"{source} line {number}: never_do has no tool name")
                 continue
+            # Parse the optional where clause if present
+            if len(where_match) == 2:
+                where_cond, w_err = _parse_where(where_match[1])
+                if w_err:
+                    errors.append(f"{source} line {number}: {w_err}")
+                    continue
             # no policy written means block (fail closed, never silently allow)
             if not policy:
                 policy = "block"
@@ -251,8 +332,11 @@ def parse_rules(text, source="<rules>"):
             if policy not in POLICIES:
                 errors.append(f"{source} line {number}: unknown policy '{policy}' (use allow, ask or block)")
                 policy = "block"
-            # save the rule, keeping the stricter one if repeated
-            _set_rule(rules, tool, policy)
+            # save conditional rule or unconditional tool rule (stricter always wins)
+            if where_cond is not None:
+                rules.conditions.setdefault(tool, []).append((*where_cond, policy))
+            else:
+                _set_rule(rules, tool, policy)
         # a banned phrase: never_say: phrase
         elif line.startswith("never_say:"):
             # clean the phrase so small spelling changes still match
@@ -333,10 +417,18 @@ class Guard:
         # optional file where every decision is written down
         self.audit_log = audit_log
 
-    # Work out the policy for one tool name, without running anything
-    def policy_for(self, tool):
-        # use the tool's own rule, or the default if it has none
-        return self.rules.tools.get(clean_name(tool), self.rules.default)
+    # Work out the policy for one tool name (plus optional kwargs for where-rules), strictest match always wins
+    def policy_for(self, tool, kwargs=None):
+        name = clean_name(tool)
+        # start with the tool's base rule, or the default if it has none
+        policy = self.rules.tools.get(name, self.rules.default)
+        # check any argument-level "where" rules for this tool; keep whichever matching policy is strictest
+        if kwargs is not None:
+            for arg, op, expected, cond_policy in self.rules.conditions.get(name, ()):
+                if _match_where((arg, op, expected), kwargs):
+                    if STRENGTH[cond_policy] > STRENGTH[policy]:
+                        policy = cond_policy
+        return policy
 
     # Write one decision to the audit log (tool name and outcome only, never the values)
     def _log(self, tool, outcome, details):
@@ -354,8 +446,8 @@ class Guard:
     def call(self, tool, func, **kwargs):
         # clean the tool name for matching and logging
         name = clean_name(tool)
-        # find out what the rules say
-        policy = self.policy_for(name)
+        # find out what the rules say (evaluating any argument-level where conditions too)
+        policy = self.policy_for(name, kwargs)
         # blocked tools never run, whatever anyone says
         if policy == "block":
             self._log(name, "blocked", kwargs)

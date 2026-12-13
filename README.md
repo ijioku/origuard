@@ -1,10 +1,10 @@
-# OriGuard (prototype)
+# OriGuard™ (prototype)
 
-OriGuard reads **Orizen** rule files (`.zen`) and locks an AI agent's tools with them.
+OriGuard™ reads **Orizen™** rule files (`.zen`) and locks an AI agent's tools with them.
 Python is the lock. The `.zen` file is the list. The AI never gets to decide.
 
-- **Orizen** = the rules language (`.zen` files)
-- **OriGuard** = this framework, which enforces those rules for any Python AI agent
+- **Orizen™** = the rules language (`.zen` files)
+- **OriGuard™** = this framework, which enforces those rules for any Python AI agent
 
 ## Rules
 
@@ -58,4 +58,4 @@ python -m unittest -v
 - Guards actions, not advice: it cannot make the AI's answers correct.
 - Not yet tested with other people's agents or attacked by outside testers.
 
-Private, all rights reserved.
+Copyright (c) 2026 Amarachukwu Chikwekwem. All Rights Reserved. See [LICENSE](LICENSE).

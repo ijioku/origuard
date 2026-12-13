@@ -7,16 +7,20 @@ build-backend = "setuptools.build_meta"
 [project]
 # Package name used with pip install
 name = "origuard"
-# Current prototype version
-version = "0.2.0"
+# Current version (v0.3.0 adds argument-level where-conditions)
+version = "0.3.0"
 # Short plain-English description of what OriGuard does
-description = "Enforces Orizen (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders."
+description = "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders."
 # Show README.md as the package description page
 readme = "README.md"
+# Proprietary copyright notice so packaging tools never treat this as open-source MIT
+license = { text = "Copyright (c) 2026 Amarachukwu Chikwekwem. All Rights Reserved." }
+# Explicitly mark as proprietary in package metadata
+classifiers = ["License :: Other/Proprietary License"]
 # Minimum Python version required (uses only Python's built-in library, zero extra packages)
 requires-python = ">=3.9"
-# Package author
-authors = [{ name = "ijioku" }]
+# Package author and copyright owner
+authors = [{ name = "Amarachukwu Chikwekwem" }]
 # No third-party runtime dependencies needed
 dependencies = []
 
