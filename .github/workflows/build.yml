@@ -28,8 +28,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Rust engine tests
-        run: cargo test -p origuard-core
+      - name: Rust engine and gatekeeper tests
+        run: cargo test -p origuard-core -p origuard-gatekeeper
+      - name: Build the gatekeeper program
+        run: cargo build --release -p origuard-gatekeeper
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gatekeeper-${{ runner.os }}
+          path: |
+            target/release/origuard-gatekeeper
+            target/release/origuard-gatekeeper.exe
+          if-no-files-found: error
       - name: Build the Python package with the Rust engine
         run: |
           python -m pip install maturin pytest

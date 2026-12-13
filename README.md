@@ -75,12 +75,32 @@ const result = await safeMoney({ amount: 9000 });                   // "[BLOCKED
 const [ok, phrase] = guard.checkText(aiReply);
 ```
 
+## Use from any other language (gatekeeper)
+
+The gatekeeper runs the same engine as a small local server. Any language that can send a web request can ask it
+before running a tool. It never runs tools itself: your app asks a human for `ask` and runs the tool for `allow`.
+
+```
+cargo run --release -p origuard-gatekeeper -- never.zen --port 7878
+```
+
+```
+POST /check      {"tool": "send_money", "args": {"amount": 9000}}  ->  {"tool": "send_money", "policy": "block"}
+POST /text       {"text": "u r useless"}                           ->  {"ok": false, "phrase": "you are useless"}
+POST /reminders  {"text": "I didn't eat"}                          ->  {"reminders": ["Please eat."]}
+GET  /health                                                       ->  {"ok": true}
+```
+
+- It listens only on this computer (127.0.0.1) unless `--host` says otherwise.
+- Set `ORIGUARD_TOKEN` to require `Authorization: Bearer <token>` on every request.
+- Broken rules stop it from starting. Treat any error answer, or no answer, as `block`.
+
 ## Run
 
 ```
 python demo.py
 python -m unittest -v
-cargo test
+cargo test -p origuard-core -p origuard-gatekeeper
 ```
 
 ## Limits (prototype)

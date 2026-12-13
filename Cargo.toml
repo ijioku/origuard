@@ -2,9 +2,9 @@
 #   core/            the rule engine itself (reads .zen rules, decides allow / ask / block)
 #   bindings/python/ the thin bridge that lets Python call the engine
 #   bindings/node/   the thin bridge that lets JavaScript and TypeScript call the engine
-# Later: a gatekeeper server reuses the same core for every other language.
+#   gatekeeper/      a small HTTP server around the engine, for every other language (Go, Java, C#...)
 [workspace]
-members = ["core", "bindings/python", "bindings/node"]
+members = ["core", "bindings/python", "bindings/node", "gatekeeper"]
 resolver = "2"
 
 [profile.release]

@@ -1,0 +1,15 @@
+[package]
+name = "origuard-gatekeeper"
+version = "0.4.0"
+edition = "2021"
+publish = false
+description = "OriGuard gatekeeper: the rule engine as a small local HTTP server, so any language can ask it before running a tool."
+
+[[bin]]
+name = "origuard-gatekeeper"
+path = "src/main.rs"
+
+[dependencies]
+origuard-core = { path = "../core" }
+tiny_http = "0.12"
+serde_json = "1"
