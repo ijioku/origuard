@@ -1,0 +1,15 @@
+{
+  "name": "origuard",
+  "version": "0.4.0",
+  "description": "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders.",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "origuard.node"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test test/*.test.js"
+  }
+}

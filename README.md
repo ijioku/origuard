@@ -34,8 +34,8 @@ The code you write stays the same either way.
 ## Engine
 
 The rules engine is written in Rust (`core/`). It reads `.zen` rules and decides allow, ask or block.
-Python only connects to it (`bindings/python/`). TypeScript and other languages will connect to the same engine,
-so a rule fix reaches every language at once.
+Python (`bindings/python/`) and JavaScript/TypeScript (`bindings/node/`) only connect to it,
+so a rule fix reaches every language at once. Rust apps can use `core/` directly.
 
 - `import origuard; origuard.ENGINE` says `"rust"` or `"python"`.
 - If the Rust engine is missing, OriGuard falls back to the same rules in plain Python.
@@ -57,6 +57,23 @@ hit = find_word(user_message, ["kill", "steal"])
 
 `on_ask(tool, details)` returns True for yes. The default asks in the terminal.
 Any error inside it counts as no. The audit log stores tool names and outcomes, never argument values.
+
+## Use from JavaScript / TypeScript
+
+```
+cd bindings/node
+npm run build   # builds the Rust engine for this computer
+npm test
+```
+
+```ts
+import { Guard } from "origuard";
+
+const guard = new Guard("never.zen", { onAsk: async (tool, details) => askMyUser(tool, details) });
+const [safeEmail, safeMoney] = guard.wrap([sendEmail, sendMoney]); // each tool takes one object of named arguments
+const result = await safeMoney({ amount: 9000 });                   // "[BLOCKED] ..." if the rules say so
+const [ok, phrase] = guard.checkText(aiReply);
+```
 
 ## Run
 
