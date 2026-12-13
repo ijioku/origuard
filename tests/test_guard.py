@@ -53,6 +53,16 @@ class ParserTests(unittest.TestCase):
     def test_pipe_note_ignored(self):
         self.assertEqual(parse_rules("never_do: send_email = ask | show draft").tools["send_email"], "ask")
 
+    # a "# comment" after a rule is ignored, like in the README; "#" inside quotes or words stays
+    def test_comment_after_rule_ignored(self):
+        r = parse_rules('never_do: send_money = block   # never runs\nnever_say: you are useless  # replies\n'
+                        'when: no food = remind "Call #1 now"  # note\ndefault = allow # no rule\nnever_do: a#b = ask\n'
+                        'never_say: #fail # tag')
+        self.assertEqual(r.tools, {"send_money": "block", "a#b": "ask"})
+        self.assertEqual(r.never_say, ["you are useless", "fail"])
+        self.assertEqual(r.when[0][1], "Call #1 now")
+        self.assertEqual(r.default, "allow")
+
     # a typo in a keyword stops startup with the line number
     def test_typo_keyword_is_an_error(self):
         with self.assertRaises(ZenError) as e:

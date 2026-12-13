@@ -808,6 +808,26 @@ fn looks_like_keyword(line: &str) -> Option<&str> {
     (end > 0 && line[end..].starts_with(':')).then(|| &line[..end])
 }
 
+/// Drop a "# comment" written after a rule. The "#" needs a space before it and must be outside "quotes",
+/// so `remind "Call #1"`, `a#b` and `never_say: #tag` stay as they are.
+fn drop_comment(line: &str) -> &str {
+    let mut in_quote = false;
+    let mut prev_space = false;
+    for (i, c) in line.char_indices() {
+        if matches!(c, '"' | '\u{201c}' | '\u{201d}') {
+            in_quote = !in_quote;
+        } else if c == '#' && !in_quote && prev_space {
+            let before = line[..i].trim_end_matches(is_space);
+            // right after a keyword ("never_say: #tag") the "#" is part of the rule, not a comment
+            if !before.ends_with(':') {
+                return before;
+            }
+        }
+        prev_space = is_space(c);
+    }
+    line
+}
+
 /// Read Orizen rule text. Fails closed: any mistake means no rules at all, with every mistake listed.
 pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
     let mut rules = Rules::default();
@@ -818,6 +838,8 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        // drop a comment after the rule, e.g. "never_do: x = block   # why"
+        let line = drop_comment(line);
         if let Some(body) = line.strip_prefix("never_do:") {
             // drop a "| note" after the rule
             let body = strip(body).split('|').next().unwrap_or("");

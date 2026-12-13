@@ -23,6 +23,8 @@ RULE_TEXTS = [
     "never_do: x where a ==  = ask\nnever_do: y where a == b\nnever_do: nowhere = allow\nnever_do: z where  q  <  2.5e3  = block",
     "never_do: a where amount > lots = block\nnever_do: b where 9x > 1 = block\nnever_do: c where amount>5 = block\n"
     "never_do: d where = block\nnever_do: where x > 1 = block\nnever_do: e where a > 1 = sometimes",
+    "never_do: a = block # note\nnever_do: b#c = ask\nnever_say: shut up   #x\nnever_say: #fail # tag\n"
+    "when: hi = remind \"#1 yes # no\" # c\nwhen: ho = remind \u201cok # fine\u201d #c\ndefault = allow\t# t\nnever_do: d where p contains \" #x\" = block # q",
     "when: x = remind \"\"\nwhen: y = remind \"\"\"\nwhen: z = remind  \"a\" b\"  \nwhen: q=remind\"no space\"",
 ]
 

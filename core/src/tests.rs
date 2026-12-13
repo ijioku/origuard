@@ -158,3 +158,21 @@ fn wildcards_match_python() {
     assert!(wildcard_match("]", "[]]"));
     assert!(wildcard_match("[!]", "[!]"));
 }
+
+#[test]
+fn comments_after_rules_are_ignored() {
+    let r = parse_rules(
+        "never_do: send_money = block   # never runs\nnever_say: you are useless     # caught in replies\n\
+         when: no food = remind \"Call #1 now\"  # note\ndefault = allow # tools with no rule\nnever_do: a#b = ask\nnever_say: #fail # tag",
+        "t",
+    )
+    .unwrap();
+    assert_eq!(r.policy_for("send_money"), Policy::Block);
+    assert_eq!(
+        r.never_say,
+        vec!["you are useless".to_string(), "fail".to_string()]
+    );
+    assert_eq!(r.when[0].remind, "Call #1 now");
+    assert_eq!(r.default, Policy::Allow);
+    assert_eq!(r.policy_for("a#b"), Policy::Ask);
+}
