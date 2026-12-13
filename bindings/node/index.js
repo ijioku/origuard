@@ -4,7 +4,32 @@
 "use strict";
 
 const fs = require("node:fs");
-const native = require("./origuard.node");
+const native = loadEngine();
+
+// Find the Rust engine: a local build first (npm run build), then the ready-made package for this computer
+function loadEngine() {
+  try {
+    return require("./origuard.node");
+  } catch (localError) {
+    if (localError.code !== "MODULE_NOT_FOUND") throw localError;
+  }
+  const { currentPlatform } = require("./platforms.js");
+  const platform = currentPlatform();
+  if (!platform) {
+    throw new Error(
+      `OriGuard has no ready-made engine for ${process.platform}-${process.arch}. ` +
+        "Install Rust (https://rustup.rs) and run `npm run build` in the origuard package.",
+    );
+  }
+  try {
+    return require(`origuard-${platform}`);
+  } catch (error) {
+    throw new Error(
+      `OriGuard could not load its engine package origuard-${platform}. ` +
+        "Reinstall without --no-optional / --omit=optional, or build it with `npm run build`.\n" + error.message,
+    );
+  }
+}
 
 // Default way to ask a human: type "yes" in the terminal; anything else (or closed input) means no
 async function terminalAsk(tool, details) {

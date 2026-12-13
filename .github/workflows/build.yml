@@ -82,6 +82,54 @@ jobs:
           name: wheel-${{ runner.os }}-${{ matrix.target }}
           path: dist
 
+  # Ready-made TypeScript/JavaScript engine packages, one per system (kept as build files, not published)
+  npm-packages:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: linux-x64-gnu, target: x86_64-unknown-linux-gnu, smoke: true }
+          - { os: ubuntu-22.04-arm, platform: linux-arm64-gnu, target: aarch64-unknown-linux-gnu, smoke: true }
+          - { os: macos-latest, platform: darwin-arm64, target: aarch64-apple-darwin, smoke: true }
+          - { os: macos-latest, platform: darwin-x64, target: x86_64-apple-darwin, smoke: false }
+          - { os: windows-latest, platform: win32-x64-msvc, target: x86_64-pc-windows-msvc, smoke: true }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the engine
+        run: cargo build --release -p origuard-node --target ${{ matrix.target }}
+      - name: Make the package files
+        working-directory: bindings/node
+        run: |
+          node pack.js ${{ matrix.platform }}
+          node pack.js main
+      - name: Install both packages in an empty project and use them
+        if: matrix.smoke
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/bindings/node/dist/*.tgz
+          node -e "const {Guard}=require('origuard'); const g=new Guard({text:'never_do: pay where amount > 5 = block'}); if (g.policyFor('pay',{amount:9})!=='block') process.exit(1); console.log('ok')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-${{ matrix.platform }}
+          path: bindings/node/dist/origuard-${{ matrix.platform }}-*.tgz
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux-x64-gnu'
+        with:
+          name: npm-main
+          path: bindings/node/dist/origuard-[0-9]*.tgz
+
   # Source package for systems without a ready wheel (needs Rust to install)
   sdist:
     runs-on: ubuntu-latest

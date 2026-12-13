@@ -67,6 +67,10 @@ npm run build   # builds the Rust engine for this computer
 npm test
 ```
 
+Users won't need Rust: GitHub builds a ready-made engine package for Windows, Mac (Intel and Apple chips) and Linux
+(x64 and ARM), and the main `origuard` package installs only the one that fits the computer. `node pack.js` makes
+these package files. Nothing is published to npm yet.
+
 ```ts
 import { Guard } from "origuard";
 
