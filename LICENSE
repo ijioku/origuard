@@ -1,7 +1,45 @@
+OriGuard™ and Orizen™ - Proprietary License
 Copyright (c) 2026 Amarachukwu Chikwekwem. All Rights Reserved.
 
-OriGuard™ and Orizen™ are proprietary works of Amarachukwu Chikwekwem.
+1. What this covers
+   This license covers everything in this repository, in every language and
+   form, including:
+   - the Orizen™ rules language and its specification (.zen files, syntax,
+     never_do / never_say / when / define / do / default rules and "where"
+     argument conditions);
+   - the OriGuard™ rule engine written in Rust (origuard-core);
+   - the Python package (origuard) and its native extension;
+   - the Node.js / TypeScript package (origuard) and its native binding;
+   - the OriGuard gatekeeper server (origuard-gatekeeper);
+   - documentation, cheat sheets, study guides, examples, tests and build
+     scripts.
 
-No part of this software, documentation, or test suite may be copied,
-modified, distributed, published, sublicensed, or used commercially without
-the prior written permission of the copyright holder.
+2. What you may do
+   The source is published so people can read and evaluate it. You may view
+   it and run it on your own computer for personal evaluation only.
+
+3. What you may not do without written permission
+   You may not copy, modify, distribute, publish, sublicense, sell, host as a
+   service, or use this software or the Orizen™ language in a commercial
+   product or for a business, in whole or in part, without the prior written
+   permission of the copyright holder. For a commercial license, contact the
+   copyright holder through https://github.com/ijioku.
+
+4. Trademarks
+   "Orizen" and "OriGuard" are trademarks of Amarachukwu Chikwekwem. This
+   license grants no right to use these names or logos.
+
+5. Contributions
+   By submitting a contribution (pull request, patch, issue text or code) you
+   agree that the copyright holder may use, change, relicense and sell it as
+   part of this project, and you confirm you have the right to give it.
+
+6. Third-party components
+   Third-party libraries used by this project (for example napi-rs, PyO3,
+   serde and tiny_http) remain under their own licenses.
+
+7. No warranty
+   This software is provided "as is", without warranty of any kind. The
+   copyright holder is not liable for any claim, damage or loss arising from
+   its use. OriGuard™ reduces risk; it does not guarantee that an AI agent
+   is safe.
