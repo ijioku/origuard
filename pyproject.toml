@@ -13,8 +13,8 @@ version = "0.4.0"
 description = "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders."
 # Show README.md as the package description page
 readme = "README.md"
-# Proprietary copyright notice so packaging tools never treat this as open-source MIT
-license = { text = "Copyright (c) 2026 Amarachukwu Chikwekwem. All Rights Reserved." }
+# Source-available licence: free for noncommercial use, businesses need a commercial licence
+license = { text = "PolyForm-Noncommercial-1.0.0" }
 # Explicitly mark as proprietary in package metadata
 classifiers = ["License :: Other/Proprietary License"]
 # Minimum Python version required (no extra Python packages; the Rust engine ships inside the install)

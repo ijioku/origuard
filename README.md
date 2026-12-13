@@ -110,4 +110,4 @@ cargo test -p origuard-core -p origuard-gatekeeper
 - Guards actions, not advice: it cannot make the AI's answers correct.
 - Not yet tested with other people's agents or attacked by outside testers.
 
-Copyright (c) 2026 Amarachukwu Chikwekwem. All Rights Reserved. See [LICENSE](LICENSE).
+Copyright (c) 2026 Amarachukwu Chikwekwem. Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, learning and research use. Businesses need a [commercial license](COMMERCIAL-LICENSE.md). Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem.
