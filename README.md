@@ -20,6 +20,7 @@ default = ask                  # tools with no rule (ask is the default if left 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
 A typo such as `nevr_do:` stops startup and names the line.
 `define:` and `do:` lines are allowed in the same file and are ignored by the guard.
+`#` starts a comment, on its own line or after a rule. A `#` inside "quotes", inside a word (`a#b`) or right after the keyword (`never_say: #tag`) stays part of the rule.
 
 ## Install
 

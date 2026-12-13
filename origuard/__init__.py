@@ -295,6 +295,20 @@ def _set_rule(rules, tool, policy):
         rules.tools[tool] = policy
 
 
+# Drop a "# comment" written after a rule; the "#" needs a space before it, must be outside "quotes" and not right after the keyword
+def _drop_comment(line):
+    # remember whether we are inside "quoted text" (straight or curly quotes)
+    in_quote = False
+    for i, ch in enumerate(line):
+        if ch in '"\u201c\u201d':
+            in_quote = not in_quote
+        # a comment starts at a space followed by "#", so "#1" or "a#b" stay as they are;
+        # right after a keyword ("never_say: #tag") the "#" is part of the rule, not a comment
+        elif ch == "#" and not in_quote and i > 0 and line[i - 1].isspace() and not line[:i].rstrip().endswith(":"):
+            return line[:i].rstrip()
+    return line
+
+
 # Read Orizen rule text and turn it into a Rules object (fails closed)
 def parse_rules(text, source="<rules>"):
     # start with an empty rule set
@@ -308,6 +322,8 @@ def parse_rules(text, source="<rules>"):
         # skip empty lines and # comments
         if not line or line.startswith("#"):
             continue
+        # drop a comment after the rule, e.g. "never_do: x = block   # why"
+        line = _drop_comment(line)
         # a safety rule: never_do: tool = policy
         if line.startswith("never_do:"):
             # take everything after "never_do:"
