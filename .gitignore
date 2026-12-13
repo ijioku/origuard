@@ -6,3 +6,7 @@ orizen_log.txt
 build/
 dist/
 
+# Rust build output and the compiled engine
+target/
+origuard/_native*.so
+origuard/_native*.pyd

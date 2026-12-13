@@ -28,6 +28,20 @@ cd origuard
 pip install -e .
 ```
 
+Installing builds the Rust engine, so the first install needs Rust (https://rustup.rs).
+The code you write stays the same either way.
+
+## Engine
+
+The rules engine is written in Rust (`core/`). It reads `.zen` rules and decides allow, ask or block.
+Python only connects to it (`bindings/python/`). TypeScript and other languages will connect to the same engine,
+so a rule fix reaches every language at once.
+
+- `import origuard; origuard.ENGINE` says `"rust"` or `"python"`.
+- If the Rust engine is missing, OriGuard falls back to the same rules in plain Python.
+  `ORIGUARD_PURE_PYTHON=1` forces that fallback.
+- `tests/test_engines_match.py` feeds both engines tens of thousands of tricky inputs and checks that they give the same answers.
+
 ## Use
 
 ```python
@@ -49,6 +63,7 @@ Any error inside it counts as no. The audit log stores tool names and outcomes, 
 ```
 python demo.py
 python -m unittest -v
+cargo test
 ```
 
 ## Limits (prototype)

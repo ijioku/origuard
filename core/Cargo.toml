@@ -1,0 +1,9 @@
+[package]
+name = "origuard-core"
+version = "0.3.0"
+edition = "2021"
+description = "The OriGuard rule engine: reads Orizen (.zen) rules and decides allow, ask or block."
+# Proprietary (see LICENSE); not published to crates.io yet
+publish = false
+# No third-party crates: the engine stays small and easy to audit
+[dependencies]

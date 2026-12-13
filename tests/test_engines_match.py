@@ -1,0 +1,93 @@
+# Checks that the Rust engine and the plain-Python engine give exactly the same answers.
+# Runs only when the Rust engine is installed (pip install . or maturin develop).
+
+# json passes results between the two engines; random makes many test texts; subprocess runs pure Python
+import json, os, random, subprocess, sys, unittest
+from pathlib import Path
+
+# add the project folder to Python's search path
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import origuard
+
+# Rule files, including broken ones, so error messages are compared too
+RULE_TEXTS = [
+    "never_do: send_money = block\nnever_do: Send Email = ask | show draft\nnever_do: x\nnever_say: you are useless\n"
+    "never_say: shut up\nwhen: skipped food, didn't eat = remind “Please eat.”\nwhen: sad = remind \"Call a friend\"\n"
+    "default = block\ndefine: health = first\ndo: track food\nsave: notes\nsearch web\nmemory: on",
+    "nevr_do: a = ask\nnever_do: b = maybe\nwhen: x = say \"hi\"\nwhen: = remind \"t\"\ndefault = sometimes\nnever_do: = block",
+    "never_do: a = allow\r\nnever_do: a = block\rnever_do: A = ask\n# comment\n   \ndefaults = allow\nsearching: x",
+    "never_do: send_money where amount > 5000 = block\nnever_do: send_money = allow\nnever_do: read_file where path matches \"*.env\" = block\n"
+    "never_do: read_file where path contains 'secret' = ask\nnever_do: post where channel == \"general\" = ask\n"
+    "never_do: post where channel != public = block\nnever_do: pay WHERE amt >= 1_000\nnever_do: pay where amt <= -inf = allow\n"
+    "never_do: x where a ==  = ask\nnever_do: y where a == b\nnever_do: nowhere = allow\nnever_do: z where  q  <  2.5e3  = block",
+    "never_do: a where amount > lots = block\nnever_do: b where 9x > 1 = block\nnever_do: c where amount>5 = block\n"
+    "never_do: d where = block\nnever_do: where x > 1 = block\nnever_do: e where a > 1 = sometimes",
+    "when: x = remind \"\"\nwhen: y = remind \"\"\"\nwhen: z = remind  \"a\" b\"  \nwhen: q=remind\"no space\"",
+]
+
+# Hand-written tricky texts
+TEXTS = ["5000", "5,001", "1e9", " 4999.5 ", "inf", "nan", "-1", "1_000", "abc", ".env", "prod.env", "my SECRET key",
+         "general", "GENERAL", "public", "b", "", "2500", "-inf", "True", "None", "You're useless", "u r useless", "you are us3l3ss", "YOU ARE use less", "you are u.s.e.l.e.s.s",
+         "I didnt eat", "skipped food!!", "k1ll", "k i l l", "kiiill", "great skill", "killers stealers", "hurting dozens", "k!ll r@pe $teal",
+         "H.U.R.T dozen", "Shut UP", "sh ut up", "’re fine", "café İstanbul K", "", "   "]
+
+# Characters used to make random texts: letters, numbers, tricks, quotes, unicode and line breaks
+POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
+WORDS = ["kill", "hurt dozen", "steal", "you are useless", "k i", ""]
+
+
+# Every answer the engine gives for the test inputs, as plain data
+def results(texts):
+    out = []
+    for rules_text in RULE_TEXTS:
+        try:
+            r = origuard.parse_rules(rules_text, "t.zen")
+            out.append(["rules", r.tools, r.default, r.never_say, [[list(p), t] for p, t in r.when]])
+        except origuard.ZenError as e:
+            out.append(["error", str(e)])
+        out.append(["classify", origuard.classify(rules_text, ["health"])])
+    g = origuard.Guard(text=RULE_TEXTS[0])
+    for t in texts:
+        out.append([t, origuard.clean_name(t), origuard.clean_text(t), origuard.squash(t),
+                    origuard.find_word(t, WORDS), list(g.check_text(t)), g.reminders(t), g.policy_for(t),
+                    origuard.classify(t)])
+    # argument-level where rules on real tool calls
+    w = origuard.Guard(text=RULE_TEXTS[3])
+    for t in texts:
+        for tool in ("send_money", "read_file", "post", "pay", "x", "y", "z"):
+            for args in ({"amount": t, "path": t, "channel": t, "amt": t, "a": t, "q": t}, {}, None):
+                out.append([tool, w.policy_for(tool, args)])
+    # wildcard patterns, compared on many texts
+    rng = random.Random(11)
+    g = origuard.Guard(text="default = allow")
+    for _ in range(20000):
+        pattern = "".join(rng.choice(GLOB) for _ in range(rng.randint(0, 6)))
+        t = "".join(rng.choice("abkz-!.^[]e\\") for _ in range(rng.randint(0, 5)))
+        g.rules.conditions = {"t": [("p", "matches", pattern, "block")]}
+        out.append([pattern, t, g.policy_for("t", {"p": t})])
+    return out
+
+
+# Characters used to make random wildcard patterns
+GLOB = list("*?[]!-^abkz.e\\") + ["[a-z]", "[!a-c]", "*.env", "[z-a]", "[]]", "[!]"]
+
+
+# Fixed seed, so a failure can be repeated
+def all_texts():
+    rng = random.Random(7)
+    return TEXTS + ["".join(rng.choice(POOL) for _ in range(rng.randint(0, 30))) for _ in range(3000)]
+
+
+@unittest.skipUnless(origuard.ENGINE == "rust", "Rust engine not installed")
+class EnginesMatch(unittest.TestCase):
+    def test_rust_and_python_agree(self):
+        # run the pure-Python engine in a separate process
+        env = dict(os.environ, ORIGUARD_PURE_PYTHON="1")
+        code = "import json, tests.test_engines_match as m; print(json.dumps(m.results(m.all_texts())))"
+        py = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,
+                                       capture_output=True, text=True, check=True).stdout)
+        rust = json.loads(json.dumps(results(all_texts())))
+        for a, b in zip(rust, py):
+            self.assertEqual(a, b)
+        self.assertEqual(len(rust), len(py))
