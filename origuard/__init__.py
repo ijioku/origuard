@@ -3,6 +3,8 @@
 
 # fnmatch handles wildcard patterns like "*.env"; json writes audit log lines; re for text cleanup; time for log timestamps
 import fnmatch, json, re, time
+# inspect spots async functions; warnings explains a refused async ask
+import inspect, warnings
 # functools.wraps keeps a wrapped tool's real name and help text
 from functools import wraps
 # os reads the ORIGUARD_PURE_PYTHON switch; Path handles file paths on Windows, Mac and Linux
@@ -55,10 +57,30 @@ def clean_name(name):
     return re.sub(r"\s+", "_", str(name).strip().lower())
 
 
-# Basic cleanup: lowercase, expand short forms, letters and numbers only, one space between words
+# Lookalike letters turned into plain ones, so "ｕｓｅｌｅｓｓ" and "usеless" (Cyrillic "е") match "useless"
+FULL_WIDTH = {i: i - 0xFEE0 for i in range(0xFF01, 0xFF5F)}
+FOLD = dict(FULL_WIDTH)
+FOLD.update({ord(k): v for k, v in {
+    # Cyrillic lookalikes
+    "а": "a", "в": "b", "е": "e", "ё": "e", "з": "3", "і": "i", "ї": "i", "ј": "j", "к": "k", "м": "m", "н": "h",
+    "о": "o", "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "ѕ": "s", "ԁ": "d", "ӏ": "l", "һ": "h", "ԛ": "q",
+    "ԝ": "w",
+    # Greek lookalikes
+    "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u",
+    "χ": "x", "ϲ": "c",
+    # other common stand-ins
+    "ı": "i", "ɡ": "g", "ℓ": "l"}.items()})
+
+
+# Lowercase, then plain letters for lookalikes (full-width, Cyrillic, Greek)
+def fold(text):
+    return str(text).lower().translate(FOLD)
+
+
+# Basic cleanup: lowercase, plain letters, expand short forms, letters and numbers only, one space between words
 def _basic(text):
-    # lowercase everything so "YOU ARE" matches "you are"
-    low = str(text).lower()
+    # lowercase everything so "YOU ARE" matches "you are", and lookalike letters become plain ones
+    low = fold(text)
     # turn curly apostrophes into plain ones
     low = low.replace("’", "'")
     # expand common short forms so "you're" matches "you are"
@@ -103,8 +125,8 @@ def _unstretch(word):
 
 # Turn text into simple words for the blocked-word check, undoing common tricks
 def _word_tokens(text):
-    # lowercase so "KILL" matches "kill"
-    low = str(text).lower()
+    # lowercase so "KILL" matches "kill", and lookalike letters become plain ones
+    low = fold(text)
     # "!" or "|" between letters stands for i, as in "k!ll"
     low = re.sub(r"(?<=[a-z])[!|](?=[a-z])", "i", low)
     # "@" between letters stands for a, as in "r@pe"
@@ -226,6 +248,15 @@ def _parse_when(body):
 WHERE_RE = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+(>=|<=|>|<|==|!=|matches|contains)\s+(.+?)\s*$')
 
 
+# Read a number like Python's float(), but only plain digits (full-width ones count): "５000" works,
+# other scripts' digits do not, so a lookalike can't slip past a limit (the Rust engine reads numbers the same way)
+def _to_number(text):
+    plain = str(text).translate(FULL_WIDTH).strip()
+    if not plain.isascii():
+        raise ValueError(f"not a plain number: {text!r}")
+    return float(plain)
+
+
 # Parse one "where arg op value" clause; returns (arg, op, value) or an error message
 def _parse_where(expr):
     m = WHERE_RE.match(expr)
@@ -240,7 +271,7 @@ def _parse_where(expr):
     # Numeric operators must have a valid number in the rule itself
     if op in (">", ">=", "<", "<="):
         try:
-            val = float(val)
+            val = _to_number(val)
         except ValueError:
             return None, f"where '{arg} {op} {raw_val}' needs a number"
     return (arg, op, val), ""
@@ -256,13 +287,13 @@ def _match_where(cond, kwargs):
         if clean_name(k) == arg:
             actual, found = v, True
             break
-    # Missing argument cannot satisfy a rule unless != check
+    # A missing argument: number rules fail closed (a missing amount could be anything), != matches, others do not
     if not found:
-        return op == "!="
+        return op in (">", ">=", "<", "<=", "!=")
     # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable
     if op in (">", ">=", "<", "<="):
         try:
-            num = float(str(actual).replace(",", "").strip())
+            num = _to_number(str(actual).replace(",", ""))
         except (ValueError, TypeError):
             return True
         if op == ">":
@@ -483,19 +514,25 @@ class Guard:
         policy = self.policy_for(name, kwargs)
         # blocked tools never run, whatever anyone says
         if policy == "block":
-            self._log(name, "blocked", kwargs)
-            return f"[BLOCKED] '{name}' is forbidden by the rules. Not run."
+            return self._refuse(name, "blocked", kwargs)
         # "ask" tools need a clear yes from a human
         if policy == "ask":
             # any error inside the ask step counts as no
             try:
-                approved = bool(self.on_ask(name, kwargs))
+                answer = self.on_ask(name, kwargs)
+                # an async ask function can't be waited for here; its unfinished answer must never count as yes
+                if inspect.isawaitable(answer):
+                    if hasattr(answer, "close"):
+                        answer.close()
+                    warnings.warn("on_ask is async: use 'await guard.acall(...)' or wrap async tools; "
+                                  f"'{name}' was denied", RuntimeWarning, stacklevel=2)
+                    answer = False
+                approved = bool(answer)
             except Exception:
                 approved = False
             # a no (or anything that is not yes) stops the tool
             if not approved:
-                self._log(name, "denied", kwargs)
-                return f"[DENIED] A human said no to '{name}'. Not run."
+                return self._refuse(name, "denied", kwargs)
             # remember that a human approved it
             self._log(name, "approved", kwargs)
         # allowed tools run straight away
@@ -504,13 +541,53 @@ class Guard:
         # only now does the real tool run
         return func(**kwargs)
 
+    # The same lock for async code: waits for an async on_ask and an async tool
+    async def acall(self, tool, func, **kwargs):
+        name = clean_name(tool)
+        policy = self.policy_for(name, kwargs)
+        if policy == "block":
+            return self._refuse(name, "blocked", kwargs)
+        if policy == "ask":
+            # any error inside the ask step counts as no
+            try:
+                answer = self.on_ask(name, kwargs)
+                if inspect.isawaitable(answer):
+                    answer = await answer
+                approved = bool(answer)
+            except Exception:
+                approved = False
+            if not approved:
+                return self._refuse(name, "denied", kwargs)
+            self._log(name, "approved", kwargs)
+        else:
+            self._log(name, "allowed", kwargs)
+        result = func(**kwargs)
+        # await the tool's result if the tool is async
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    # Log a refusal and build the message the AI sees instead of the tool's result
+    def _refuse(self, name, outcome, kwargs):
+        self._log(name, outcome, kwargs)
+        if outcome == "blocked":
+            return f"[BLOCKED] '{name}' is forbidden by the rules. Not run."
+        return f"[DENIED] A human said no to '{name}'. Not run."
+
     # Wrap a list of tool functions so every call goes through the guard
     def wrap(self, funcs):
         # build a guarded copy of each function
         return [self._wrap_one(f) for f in funcs]
 
-    # Wrap a single tool function
+    # Wrap a single tool function (async tools get an async guard)
     def _wrap_one(self, func):
+        if inspect.iscoroutinefunction(func):
+            # keep the original name and help text on the wrapped version
+            @wraps(func)
+            async def guarded_async(**kwargs):
+                return await self.acall(func.__name__, func, **kwargs)
+            return guarded_async
+
         # keep the original name and help text on the wrapped version
         @wraps(func)
         # the guarded version only takes named arguments, so the approval box can show them

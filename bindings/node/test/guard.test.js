@@ -122,3 +122,14 @@ test("rules load from a .zen file path", () => {
   fs.writeFileSync(file, RULES);
   assert.equal(new Guard(file).policyFor("send_money"), "block");
 });
+
+test("rules see inside nested arguments", () => {
+  const g = new Guard({ text: "default = allow\nnever_do: pay where to contains evil = block" });
+  assert.equal(g.policyFor("pay", { to: { name: "Evil Corp" } }), "block");
+  assert.equal(g.policyFor("pay", { to: ["friend"] }), "allow");
+});
+
+test("lookalike letters are caught", () => {
+  const g = new Guard({ text: "never_say: you are useless" });
+  assert.deepEqual(g.checkText("you are usel\u0435ss"), [false, "you are useless"]);
+});

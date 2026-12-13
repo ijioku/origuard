@@ -183,9 +183,64 @@ pub fn clean_name(name: &str) -> String {
     out
 }
 
-/// Basic cleanup: lowercase, expand short forms, letters and numbers only, one space between words.
+/// Lowercase, then turn lookalike letters into plain ones, so "ｕｓｅｌｅｓｓ" and "usеless" (Cyrillic "е") match "useless".
+/// Covers full-width letters and digits and the Cyrillic and Greek letters that look like Latin ones.
+pub fn fold(text: &str) -> String {
+    text.to_lowercase().chars().map(fold_char).collect()
+}
+
+/// One lowercase character to its plain-letter lookalike, if it has one.
+fn fold_char(c: char) -> char {
+    match c {
+        // full-width "！" to "～" become their normal forms
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        // Cyrillic lookalikes
+        'а' => 'a',
+        'в' => 'b',
+        'е' | 'ё' => 'e',
+        'з' => '3',
+        'і' | 'ї' => 'i',
+        'ј' => 'j',
+        'к' => 'k',
+        'м' => 'm',
+        'н' => 'h',
+        'о' => 'o',
+        'р' => 'p',
+        'с' => 'c',
+        'т' => 't',
+        'у' => 'y',
+        'х' => 'x',
+        'ѕ' => 's',
+        'ԁ' => 'd',
+        'ӏ' => 'l',
+        'һ' => 'h',
+        'ԛ' => 'q',
+        'ԝ' => 'w',
+        // Greek lookalikes
+        'α' => 'a',
+        'β' => 'b',
+        'ε' => 'e',
+        'η' => 'n',
+        'ι' => 'i',
+        'κ' => 'k',
+        'ν' => 'v',
+        'ο' => 'o',
+        'ρ' => 'p',
+        'τ' => 't',
+        'υ' => 'u',
+        'χ' => 'x',
+        'ϲ' => 'c',
+        // other common stand-ins
+        'ı' => 'i',
+        'ɡ' => 'g',
+        'ℓ' => 'l',
+        other => other,
+    }
+}
+
+/// Basic cleanup: lowercase, plain letters, expand short forms, letters and numbers only, one space between words.
 fn basic(text: &str) -> String {
-    let mut low = text.to_lowercase().replace('\u{2019}', "'");
+    let mut low = fold(text).replace('\u{2019}', "'");
     for (short, full) in [
         ("'re", " are"),
         ("n't", " not"),
@@ -282,7 +337,7 @@ fn swap_between_letters(text: &str, targets: &[char], with: char) -> String {
 
 /// Turn text into simple words for the blocked-word check, undoing common tricks.
 fn word_tokens(text: &str) -> Vec<String> {
-    let low = text.to_lowercase();
+    let low = fold(text);
     // "!" or "|" between letters stands for i, "@" between letters for a
     let low = swap_between_letters(&low, &['!', '|'], 'i');
     let low = swap_between_letters(&low, &['@'], 'a');
@@ -474,8 +529,17 @@ pub struct Condition {
 impl Eq for Condition {}
 
 /// Read a number the way Python's float() does: spaces around it, "1_000", "1e5", "inf" and "nan" are fine.
+/// Only plain (or full-width) digits count, so a lookalike digit can't slip past a limit.
 pub fn parse_number(text: &str) -> Option<f64> {
-    let t = strip(text);
+    // full-width digits ("５000") count; digits from other scripts do not
+    let full: String = text
+        .chars()
+        .map(|c| match c {
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            other => other,
+        })
+        .collect();
+    let t = strip(&full);
     if t.contains('_') {
         // an underscore must sit between two digits
         let chars: Vec<char> = t.chars().collect();
@@ -570,9 +634,9 @@ impl Condition {
             .iter()
             .find(|(k, _)| clean_name(k.as_ref()) == self.arg)
             .map(|(_, v)| v.as_ref());
-        // a missing argument only matches a "!=" rule
+        // a missing argument: number rules fail closed (a missing amount could be anything), "!=" matches, others do not
         let Some(actual) = actual else {
-            return self.op == Op::NotEqual;
+            return self.op.is_numeric() || self.op == Op::NotEqual;
         };
         match (&self.expected, self.op) {
             (Expected::Number(limit), op) if op.is_numeric() => {
