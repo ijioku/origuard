@@ -1,0 +1,97 @@
+# Builds and tests OriGuard on Windows, Mac and Linux, and makes ready-to-install Python wheels.
+# Wheels are kept as downloadable build files only; nothing is published to PyPI or npm.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Rust engine, Python and JavaScript tests on every system
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Rust engine and gatekeeper tests
+        run: cargo test -p origuard-core -p origuard-gatekeeper
+      - name: Build the gatekeeper program
+        run: cargo build --release -p origuard-gatekeeper
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gatekeeper-${{ runner.os }}
+          path: |
+            target/release/origuard-gatekeeper
+            target/release/origuard-gatekeeper.exe
+          if-no-files-found: error
+      - name: Build the Python package with the Rust engine
+        run: |
+          python -m pip install maturin pytest
+          python -m pip install -e .
+          python -c "import origuard, sys; print(origuard.ENGINE); sys.exit(origuard.ENGINE != 'rust')"
+      - name: Python tests (Rust engine, plus Rust-vs-Python comparison)
+        run: python -m pytest -q
+      - name: Python tests (pure-Python fallback)
+        run: ORIGUARD_PURE_PYTHON=1 python -m pytest -q
+      - name: JavaScript / TypeScript tests
+        working-directory: bindings/node
+        run: |
+          npm run build
+          npm test
+
+  # One wheel per system; abi3 means each works on Python 3.9 and newer
+  wheels:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64 }
+          - { os: ubuntu-latest, target: aarch64 }
+          - { os: macos-latest, target: aarch64 }
+          - { os: macos-latest, target: x86_64 }
+          - { os: windows-latest, target: x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ runner.os }}-${{ matrix.target }}
+          path: dist
+
+  # Source package for systems without a ready wheel (needs Rust to install)
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist

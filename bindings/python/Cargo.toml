@@ -1,0 +1,17 @@
+[package]
+name = "origuard-python"
+version = "0.4.0"
+edition = "2021"
+# Free for noncommercial use; businesses need a commercial licence (see LICENSE)
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[lib]
+# the compiled file Python imports as origuard._native
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+origuard-core = { path = "../../core" }
+# abi3-py39: one compiled file works on every Python from 3.9 up
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }

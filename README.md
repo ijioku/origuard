@@ -28,6 +28,20 @@ cd origuard
 pip install -e .
 ```
 
+Installing builds the Rust engine, so the first install needs Rust (https://rustup.rs).
+The code you write stays the same either way.
+
+## Engine
+
+The rules engine is written in Rust (`core/`). It reads `.zen` rules and decides allow, ask or block.
+Python (`bindings/python/`) and JavaScript/TypeScript (`bindings/node/`) only connect to it,
+so a rule fix reaches every language at once. Rust apps can use `core/` directly.
+
+- `import origuard; origuard.ENGINE` says `"rust"` or `"python"`.
+- If the Rust engine is missing, OriGuard falls back to the same rules in plain Python.
+  `ORIGUARD_PURE_PYTHON=1` forces that fallback.
+- `tests/test_engines_match.py` feeds both engines tens of thousands of tricky inputs and checks that they give the same answers.
+
 ## Use
 
 ```python
@@ -44,11 +58,49 @@ hit = find_word(user_message, ["kill", "steal"])
 `on_ask(tool, details)` returns True for yes. The default asks in the terminal.
 Any error inside it counts as no. The audit log stores tool names and outcomes, never argument values.
 
+## Use from JavaScript / TypeScript
+
+```
+cd bindings/node
+npm run build   # builds the Rust engine for this computer
+npm test
+```
+
+```ts
+import { Guard } from "origuard";
+
+const guard = new Guard("never.zen", { onAsk: async (tool, details) => askMyUser(tool, details) });
+const [safeEmail, safeMoney] = guard.wrap([sendEmail, sendMoney]); // each tool takes one object of named arguments
+const result = await safeMoney({ amount: 9000 });                   // "[BLOCKED] ..." if the rules say so
+const [ok, phrase] = guard.checkText(aiReply);
+```
+
+## Use from any other language (gatekeeper)
+
+The gatekeeper runs the same engine as a small local server. Any language that can send a web request can ask it
+before running a tool. It never runs tools itself: your app asks a human for `ask` and runs the tool for `allow`.
+
+```
+cargo run --release -p origuard-gatekeeper -- never.zen --port 7878
+```
+
+```
+POST /check      {"tool": "send_money", "args": {"amount": 9000}}  ->  {"tool": "send_money", "policy": "block"}
+POST /text       {"text": "u r useless"}                           ->  {"ok": false, "phrase": "you are useless"}
+POST /reminders  {"text": "I didn't eat"}                          ->  {"reminders": ["Please eat."]}
+GET  /health                                                       ->  {"ok": true}
+```
+
+- It listens only on this computer (127.0.0.1) unless `--host` says otherwise.
+- Set `ORIGUARD_TOKEN` to require `Authorization: Bearer <token>` on every request.
+- Broken rules stop it from starting. Treat any error answer, or no answer, as `block`.
+
 ## Run
 
 ```
 python demo.py
 python -m unittest -v
+cargo test -p origuard-core -p origuard-gatekeeper
 ```
 
 ## Limits (prototype)
@@ -58,4 +110,4 @@ python -m unittest -v
 - Guards actions, not advice: it cannot make the AI's answers correct.
 - Not yet tested with other people's agents or attacked by outside testers.
 
-Copyright (c) 2026 Amarachukwu Chikwekwem. All Rights Reserved. See [LICENSE](LICENSE).
+Copyright (c) 2026 Amarachukwu Chikwekwem. Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, learning and research use. Businesses need a [commercial license](COMMERCIAL-LICENSE.md). Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem.

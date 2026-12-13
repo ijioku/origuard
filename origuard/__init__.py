@@ -5,8 +5,20 @@
 import fnmatch, json, re, time
 # functools.wraps keeps a wrapped tool's real name and help text
 from functools import wraps
-# Path handles file paths on Windows, Mac and Linux
+# os reads the ORIGUARD_PURE_PYTHON switch; Path handles file paths on Windows, Mac and Linux
+import os
 from pathlib import Path
+
+# The rule engine is written in Rust (origuard/_native) and shared with every other language.
+# If the Rust engine is missing (or ORIGUARD_PURE_PYTHON=1 is set), the same rules run in plain Python below.
+try:
+    if os.environ.get("ORIGUARD_PURE_PYTHON") == "1":
+        raise ImportError("pure Python requested")
+    from . import _native
+except ImportError:
+    _native = None
+# Which engine is running: "rust" or "python"
+ENGINE = "rust" if _native is not None else "python"
 
 # The three policies a tool can have, from weakest to strictest
 POLICIES = ("allow", "ask", "block")
@@ -420,6 +432,11 @@ class Guard:
     # Work out the policy for one tool name (plus optional kwargs for where-rules), strictest match always wins
     def policy_for(self, tool, kwargs=None):
         name = clean_name(tool)
+        # the Rust engine makes the same decision; argument values are passed as text, like str(value) below
+        if _native is not None:
+            base = self.rules.tools.get(name, self.rules.default)
+            args = None if kwargs is None else [(str(k), str(v)) for k, v in kwargs.items()]
+            return _native.policy_for(base, list(self.rules.conditions.get(name, ())), args)
         # start with the tool's base rule, or the default if it has none
         policy = self.rules.tools.get(name, self.rules.default)
         # check any argument-level "where" rules for this tool; keep whichever matching policy is strictest
@@ -488,6 +505,10 @@ class Guard:
 
     # Check an AI reply (or user message) for banned phrases; returns (ok, phrase)
     def check_text(self, text):
+        # the Rust engine does the same checks, faster
+        if _native is not None:
+            phrase = _native.check_text(str(text), list(self.rules.never_say))
+            return (not phrase), phrase
         # clean the text the same way the phrases were cleaned
         cleaned = f" {clean_text(text)} "
         # the same words with number swaps undone, to catch "us3l3ss"
@@ -507,6 +528,9 @@ class Guard:
 
     # Find the when: reminders a user message triggers; returns a list of reminder texts (each only once)
     def reminders(self, user_text):
+        # the Rust engine does the same matching, faster
+        if _native is not None:
+            return _native.reminders(str(user_text), [(list(p), t) for p, t in self.rules.when])
         # clean the message like the trigger phrases were cleaned, with spaces at both ends for whole-word matching
         cleaned = f" {clean_text(user_text)} "
         # collect the matching reminders
@@ -518,3 +542,43 @@ class Guard:
                 found.append(text)
         # hand back the reminders
         return found
+
+
+# When the Rust engine is present, these module functions use it. The Python versions above stay as the fallback.
+if _native is not None:
+    # Kept so tests can compare both engines on the same input
+    _python = {"parse_rules": parse_rules, "clean_name": clean_name, "clean_text": clean_text,
+               "squash": squash, "find_word": find_word, "classify": classify}
+
+    # Read Orizen rule text with the Rust engine and turn it into the same Rules object (fails closed)
+    def parse_rules(text, source="<rules>"):
+        # Rust lists every mistake; turn them into the usual ZenError
+        try:
+            tools, conditions, default, never_say, when = _native.parse_rules(str(text), str(source))
+        except ValueError as e:
+            raise ZenError(str(e)) from None
+        # fill a normal Rules object so apps that read guard.rules see no change
+        rules = Rules()
+        rules.tools, rules.default, rules.never_say = tools, default, never_say
+        rules.conditions = {tool: [tuple(c) for c in conds] for tool, conds in conditions.items()}
+        rules.when = [(list(phrases), reminder) for phrases, reminder in when]
+        return rules
+
+    # Same cleanup as above, done in Rust
+    def clean_name(name):
+        return _native.clean_name(str(name))
+
+    def clean_text(text):
+        return _native.clean_text(str(text))
+
+    def squash(text):
+        return _native.squash(str(text))
+
+    # First blocked word or phrase in the text, or "" if none is found
+    def find_word(text, words):
+        return _native.find_word(str(text), [str(w) for w in words])
+
+    # Count locks, settings and guides
+    def classify(rules_text, settings=()):
+        locks, settings_count, guides = _native.classify(str(rules_text), [str(s) for s in settings])
+        return {"locks": locks, "settings": settings_count, "guides": guides}

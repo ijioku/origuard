@@ -1,0 +1,984 @@
+//! OriGuard core: the rule engine.
+//!
+//! It reads Orizen (.zen) rule text and answers three questions:
+//!   1. May this tool run?          -> `Rules::policy_for` (allow / ask / block)
+//!   2. Does this text say a banned phrase? -> `Rules::check_text`
+//!   3. Which reminders does this message trigger? -> `Rules::reminders`
+//!
+//! The engine never runs tools and never talks to a human. Each language
+//! (Python, TypeScript, a gatekeeper server) wraps it and does that part.
+//! The rules here behave exactly like OriGuard's original Python engine.
+
+/// What happens when the AI wants to use a tool, from weakest to strictest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Policy {
+    Allow,
+    Ask,
+    Block,
+}
+
+impl Policy {
+    /// Read "allow", "ask" or "block"; anything else is not a policy.
+    pub fn parse(word: &str) -> Option<Policy> {
+        match word {
+            "allow" => Some(Policy::Allow),
+            "ask" => Some(Policy::Ask),
+            "block" => Some(Policy::Block),
+            _ => None,
+        }
+    }
+
+    /// The policy as a word, the same spelling the .zen file uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Policy::Allow => "allow",
+            Policy::Ask => "ask",
+            Policy::Block => "block",
+        }
+    }
+}
+
+/// One `when:` rule: any of the trigger phrases adds the reminder text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhenRule {
+    pub phrases: Vec<String>,
+    pub remind: String,
+}
+
+/// A parsed set of rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rules {
+    /// tool name -> policy, in the order the tools first appeared
+    pub tools: Vec<(String, Policy)>,
+    /// tool name -> argument-level "where" rules for it, in file order
+    pub conditions: Vec<(String, Vec<Condition>)>,
+    /// policy for tools with no rule (ask a human unless told otherwise)
+    pub default: Policy,
+    /// banned phrases, already cleaned for matching
+    pub never_say: Vec<String>,
+    /// reminder rules
+    pub when: Vec<WhenRule>,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules {
+            tools: Vec::new(),
+            conditions: Vec::new(),
+            default: Policy::Ask,
+            never_say: Vec::new(),
+            when: Vec::new(),
+        }
+    }
+}
+
+/// A broken .zen file: every mistake found, each with its line number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZenError {
+    pub errors: Vec<String>,
+}
+
+impl std::fmt::Display for ZenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.errors.join("\n"))
+    }
+}
+
+impl std::error::Error for ZenError {}
+
+// ---------------------------------------------------------------------------
+// Small text helpers that copy Python's behaviour exactly
+// ---------------------------------------------------------------------------
+
+/// Python's idea of whitespace (str.isspace), which also counts \x1c..\x1f.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python's str.strip().
+fn strip(s: &str) -> &str {
+    s.trim_matches(is_space)
+}
+
+/// Python's str.splitlines(): the same line breaks, so line numbers match.
+fn split_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let is_break = matches!(
+            c,
+            '\n' | '\r'
+                | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        );
+        if !is_break {
+            continue;
+        }
+        lines.push(&text[start..i]);
+        let mut end = i + c.len_utf8();
+        // "\r\n" counts as one line break
+        if c == '\r' {
+            if let Some(&(j, '\n')) = chars.peek() {
+                chars.next();
+                end = j + 1;
+            }
+        }
+        start = end;
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// A "word" character in Python regex: a letter, a digit or "_".
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// True if `line` starts with `word` and the next character is not part of a word (regex `word\b`).
+fn starts_with_word(line: &str, word: &str) -> bool {
+    line.strip_prefix(word)
+        .is_some_and(|rest| !rest.chars().next().is_some_and(is_word_char))
+}
+
+/// Undo number swaps people use to dodge filters: 0->o 1->i 3->e 4->a 5->s 7->t.
+fn unleet(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '0' => 'o',
+            '1' => 'i',
+            '3' => 'e',
+            '4' => 'a',
+            '5' => 's',
+            '7' => 't',
+            other => other,
+        })
+        .collect()
+}
+
+/// Make a tool name easy to compare: lowercase, runs of spaces become "_".
+/// " Send Email " -> "send_email"
+pub fn clean_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut in_space = false;
+    for c in strip(name).to_lowercase().chars() {
+        if is_space(c) {
+            if !in_space {
+                out.push('_');
+            }
+            in_space = true;
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    out
+}
+
+/// Basic cleanup: lowercase, expand short forms, letters and numbers only, one space between words.
+fn basic(text: &str) -> String {
+    let mut low = text.to_lowercase().replace('\u{2019}', "'");
+    for (short, full) in [
+        ("'re", " are"),
+        ("n't", " not"),
+        ("'m", " am"),
+        ("'s", " is"),
+    ] {
+        low = low.replace(short, full);
+    }
+    let mut out = String::with_capacity(low.len());
+    let mut pending_space = false;
+    for c in low.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(c);
+        } else {
+            pending_space = true;
+        }
+    }
+    out
+}
+
+/// Text-speak words and what they stand for ("u r useless" -> "you are useless").
+fn text_speak(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "u" | "ya" | "yu" => "you",
+        "r" => "are",
+        "ur" | "youre" => "you are",
+        "im" => "i am",
+        "didnt" => "did not",
+        "dont" => "do not",
+        "doesnt" => "does not",
+        "havent" => "have not",
+        "hasnt" => "has not",
+        "hadnt" => "had not",
+        "isnt" => "is not",
+        "wasnt" => "was not",
+        _ => return None,
+    })
+}
+
+/// Make text easy to compare: basic cleanup, then text-speak back into full words.
+pub fn clean_text(text: &str) -> String {
+    basic(text)
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(|w| text_speak(w).unwrap_or(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Squash text to letters only, undoing number swaps: "use less" and "u.s.3.l.e.s.s" both become "useless".
+pub fn squash(text: &str) -> String {
+    unleet(&basic(text)).replace(' ', "")
+}
+
+// ---------------------------------------------------------------------------
+// Blocked words (find_word)
+// ---------------------------------------------------------------------------
+
+/// Endings that turn a blocked word into another form of it (kill -> kills, killing, killed, killer).
+const WORD_ENDINGS: [&str; 8] = ["", "s", "es", "d", "ed", "ing", "er", "ers"];
+
+/// Squeeze stretched letters into one: "kiiill" -> "kil".
+fn unstretch(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    let mut last = None;
+    for c in word.chars() {
+        if Some(c) != last {
+            out.push(c);
+        }
+        last = Some(c);
+    }
+    out
+}
+
+/// Replace `target` characters that sit between two a-z letters (as in "k!ll" or "r@pe").
+fn swap_between_letters(text: &str, targets: &[char], with: char) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i > 0 && chars[i - 1].is_ascii_lowercase();
+        let after = chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+        out.push(if targets.contains(&c) && before && after {
+            with
+        } else {
+            c
+        });
+    }
+    out
+}
+
+/// Turn text into simple words for the blocked-word check, undoing common tricks.
+fn word_tokens(text: &str) -> Vec<String> {
+    let low = text.to_lowercase();
+    // "!" or "|" between letters stands for i, "@" between letters for a
+    let low = swap_between_letters(&low, &['!', '|'], 'i');
+    let low = swap_between_letters(&low, &['@'], 'a');
+    // "$" before a letter stands for s, as in "$teal"
+    let chars: Vec<char> = low.chars().collect();
+    let low: String = chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            if c == '$' && chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase()) {
+                's'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = unleet(&basic(&low));
+    // join runs of single letters back into one word: "k i l l" -> "kill"
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Vec<&str> = Vec::new();
+    for w in cleaned.split(' ').filter(|w| !w.is_empty()) {
+        if w.chars().count() == 1 {
+            run.push(w);
+            continue;
+        }
+        if !run.is_empty() {
+            out.push(run.concat());
+        }
+        run.clear();
+        out.push(w.to_string());
+    }
+    if !run.is_empty() {
+        out.push(run.concat());
+    }
+    out.iter().map(|w| unstretch(w)).collect()
+}
+
+/// True if a text word is the blocked root or a form of it ("killing" for "kill"), but not "skill".
+fn same_word(word: &str, root: &str) -> bool {
+    word.strip_prefix(root)
+        .is_some_and(|rest| WORD_ENDINGS.contains(&rest))
+}
+
+/// Find the first blocked word or phrase in `text`; returns it, or None.
+/// Catches k1ll, k i l l, kiiill and kill/killing/killed/killer, but not "skill".
+/// Synonyms and other languages are NOT caught.
+pub fn find_word<'a, S: AsRef<str>>(text: &str, words: &'a [S]) -> Option<&'a str> {
+    let tokens = word_tokens(text);
+    for original in words {
+        let roots = word_tokens(original.as_ref());
+        if roots.is_empty() || roots.len() > tokens.len() {
+            continue;
+        }
+        for start in 0..=(tokens.len() - roots.len()) {
+            if roots
+                .iter()
+                .enumerate()
+                .all(|(i, root)| same_word(&tokens[start + i], root))
+            {
+                return Some(original.as_ref());
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Counting the 3 layers (classify)
+// ---------------------------------------------------------------------------
+
+/// How many lines of each layer a .zen file has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Layers {
+    /// never_do, never_say, when:, default: the engine enforces these
+    pub locks: usize,
+    /// define: names the app really reads
+    pub settings: usize,
+    /// do:, save, search, memory: and unknown define: lines: advice for the AI
+    pub guides: usize,
+}
+
+fn is_lock_line(line: &str) -> bool {
+    starts_with_word(line, "never_do")
+        || starts_with_word(line, "never_say")
+        || line.starts_with("when:")
+        || starts_with_word(line, "default")
+}
+
+fn is_guide_line(line: &str) -> bool {
+    line.starts_with("do:")
+        || starts_with_word(line, "save")
+        || starts_with_word(line, "search")
+        || line.starts_with("memory:")
+}
+
+/// Count locks, settings and guides in Orizen text. `settings` are the define: names the app reads.
+pub fn classify<S: AsRef<str>>(rules_text: &str, settings: &[S]) -> Layers {
+    let known: Vec<String> = settings.iter().map(|s| clean_name(s.as_ref())).collect();
+    let mut counts = Layers::default();
+    for raw in split_lines(rules_text) {
+        let line = strip(raw);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if is_lock_line(line) {
+            counts.locks += 1;
+        } else if let Some(rest) = line.strip_prefix("define:") {
+            let name = clean_name(rest.split('=').next().unwrap_or(""));
+            if known.contains(&name) {
+                counts.settings += 1;
+            } else {
+                counts.guides += 1;
+            }
+        } else if is_guide_line(line) {
+            counts.guides += 1;
+        }
+    }
+    counts
+}
+
+// ---------------------------------------------------------------------------
+// Argument-level "where" rules, e.g. never_do: send_money where amount > 5000 = block
+// ---------------------------------------------------------------------------
+
+/// How a "where" rule compares an argument with the value in the rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Greater,
+    GreaterEq,
+    Less,
+    LessEq,
+    Equal,
+    NotEqual,
+    /// wildcard pattern like "*.env"
+    Matches,
+    /// the argument contains the text
+    Contains,
+}
+
+/// Operators in the order they are tried, so ">=" is found before ">".
+const OPS: [(&str, Op); 8] = [
+    (">=", Op::GreaterEq),
+    ("<=", Op::LessEq),
+    (">", Op::Greater),
+    ("<", Op::Less),
+    ("==", Op::Equal),
+    ("!=", Op::NotEqual),
+    ("matches", Op::Matches),
+    ("contains", Op::Contains),
+];
+
+impl Op {
+    /// The operator as written in a .zen file.
+    pub fn as_str(self) -> &'static str {
+        OPS.iter()
+            .find(|(_, op)| *op == self)
+            .map(|(s, _)| *s)
+            .unwrap_or("")
+    }
+
+    /// Read an operator word or symbol.
+    pub fn parse(word: &str) -> Option<Op> {
+        OPS.iter().find(|(s, _)| *s == word).map(|(_, op)| *op)
+    }
+
+    /// True for >, >=, < and <=, which compare numbers.
+    pub fn is_numeric(self) -> bool {
+        matches!(self, Op::Greater | Op::GreaterEq | Op::Less | Op::LessEq)
+    }
+}
+
+/// The value a "where" rule compares against: a number for >, >=, <, <=, text otherwise.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expected {
+    Number(f64),
+    Text(String),
+}
+
+/// One argument-level rule: if `arg` compared with `expected` by `op` matches, apply `policy`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Condition {
+    pub arg: String,
+    pub op: Op,
+    pub expected: Expected,
+    pub policy: Policy,
+}
+
+// Rules are only compared in tests; numbers in them are never NaN from a real file by accident
+impl Eq for Condition {}
+
+/// Read a number the way Python's float() does: spaces around it, "1_000", "1e5", "inf" and "nan" are fine.
+pub fn parse_number(text: &str) -> Option<f64> {
+    let t = strip(text);
+    if t.contains('_') {
+        // an underscore must sit between two digits
+        let chars: Vec<char> = t.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            if c == '_' {
+                let before = i > 0 && chars[i - 1].is_ascii_digit();
+                let after = chars.get(i + 1).is_some_and(|n| n.is_ascii_digit());
+                if !(before && after) {
+                    return None;
+                }
+            }
+        }
+    }
+    let t = t.replace('_', "");
+    if t.is_empty() || !t.is_ascii() {
+        return None;
+    }
+    t.parse::<f64>().ok()
+}
+
+/// Split "tool where cond" on the first whole word "where" (any case). Returns (tool part, condition part).
+fn split_where(left: &str) -> (&str, Option<&str>) {
+    let lower = left.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find("where") {
+        let i = from + found;
+        let end = i + "where".len();
+        let before_ok = !left[..i].chars().next_back().is_some_and(is_word_char);
+        let after_ok = !left[end..].chars().next().is_some_and(is_word_char);
+        if before_ok && after_ok {
+            return (&left[..i], Some(&left[end..]));
+        }
+        from = end;
+    }
+    (left, None)
+}
+
+/// Read "arg op value", e.g. `amount > 5000`, `path matches "*.env"`.
+fn parse_where(expr: &str) -> Result<(String, Op, Expected), String> {
+    let invalid = || {
+        "invalid where clause (use: where arg > 5000, matches \"*.env\", contains \"text\", == or !=)".to_string()
+    };
+    let expr = expr.trim_start_matches(is_space);
+    // the argument name: a letter or "_", then letters, digits or "_"
+    let name_end = expr
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(expr.len());
+    let name = &expr[..name_end];
+    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    // at least one space, then the operator, then at least one space, then the value
+    let rest = &expr[name_end..];
+    let after_name = rest.trim_start_matches(is_space);
+    if after_name.len() == rest.len() {
+        return Err(invalid());
+    }
+    let (op_text, op) = OPS
+        .iter()
+        .find(|(s, _)| after_name.starts_with(s))
+        .ok_or_else(invalid)?;
+    let rest = &after_name[op_text.len()..];
+    let spaces = rest.chars().take_while(|&c| is_space(c)).count();
+    let value = rest.trim_matches(is_space);
+    // the value needs one character of its own (a lone extra space counts, then becomes empty)
+    if spaces == 0 || (value.is_empty() && spaces < 2) {
+        return Err(invalid());
+    }
+    let raw = value;
+    // drop matching quotes around the value
+    let unquoted = match (raw.chars().next(), raw.chars().next_back()) {
+        (Some(a), Some(b)) if raw.chars().count() >= 2 && a == b && (a == '"' || a == '\'') => {
+            &raw[1..raw.len() - 1]
+        }
+        _ => raw,
+    };
+    let arg = clean_name(name);
+    let expected = if op.is_numeric() {
+        let n = parse_number(unquoted)
+            .ok_or_else(|| format!("where '{arg} {op_text} {raw}' needs a number"))?;
+        Expected::Number(n)
+    } else {
+        Expected::Text(unquoted.to_string())
+    };
+    Ok((arg, *op, expected))
+}
+
+impl Condition {
+    /// True if the tool call's arguments match this rule. Fails closed: an unreadable number counts as a match.
+    pub fn matches<K: AsRef<str>, V: AsRef<str>>(&self, args: &[(K, V)]) -> bool {
+        let actual = args
+            .iter()
+            .find(|(k, _)| clean_name(k.as_ref()) == self.arg)
+            .map(|(_, v)| v.as_ref());
+        // a missing argument only matches a "!=" rule
+        let Some(actual) = actual else {
+            return self.op == Op::NotEqual;
+        };
+        match (&self.expected, self.op) {
+            (Expected::Number(limit), op) if op.is_numeric() => {
+                let Some(num) = parse_number(&actual.replace(',', "")) else {
+                    return true;
+                };
+                match op {
+                    Op::Greater => num > *limit,
+                    Op::GreaterEq => num >= *limit,
+                    Op::Less => num < *limit,
+                    _ => num <= *limit,
+                }
+            }
+            (expected, op) => {
+                let actual = actual.to_lowercase();
+                let expected = match expected {
+                    Expected::Text(t) => t.to_lowercase(),
+                    Expected::Number(n) => n.to_string(),
+                };
+                match op {
+                    Op::Matches => wildcard_match(&actual, &expected),
+                    Op::Contains => actual.contains(&expected),
+                    Op::Equal => actual == expected,
+                    Op::NotEqual => actual != expected,
+                    _ => false,
+                }
+            }
+        }
+    }
+}
+
+/// One piece of a wildcard pattern.
+enum Piece {
+    /// "*": any run of characters
+    Star,
+    /// "?": any one character
+    One,
+    /// a plain character
+    Char(char),
+    /// "[...]": one character from a set (negated with "[!...]")
+    Set {
+        negate: bool,
+        items: Vec<(char, char)>,
+    },
+}
+
+/// Read the inside of "[...]" the same way Python's fnmatch does, as (from, to) character ranges.
+fn parse_set(stuff: &[char]) -> Piece {
+    // Python splits the inside on "-" into chunks; the joins between chunks are ranges
+    let negate = stuff.first() == Some(&'!');
+    let mut chunks: Vec<Vec<char>> = Vec::new();
+    let mut start = 0;
+    let mut k = if negate { 2 } else { 1 };
+    while let Some(off) = stuff
+        .get(k..)
+        .and_then(|s| s.iter().position(|&c| c == '-'))
+    {
+        let at = k + off;
+        chunks.push(stuff[start..at].to_vec());
+        start = at + 1;
+        k = at + 3;
+    }
+    let tail = stuff[start.min(stuff.len())..].to_vec();
+    if !tail.is_empty() {
+        chunks.push(tail);
+    } else if let Some(last) = chunks.last_mut() {
+        // a "-" at the very end is a plain "-"
+        last.push('-');
+    }
+    // drop empty ranges such as "z-a", as Python does
+    let mut i = chunks.len();
+    while i > 1 {
+        i -= 1;
+        let (Some(&prev_last), Some(&next_first)) = (chunks[i - 1].last(), chunks[i].first())
+        else {
+            continue;
+        };
+        if prev_last > next_first {
+            let next: Vec<char> = chunks[i][1..].to_vec();
+            chunks[i - 1].pop();
+            chunks[i - 1].extend(next);
+            chunks.remove(i);
+        }
+    }
+    // every character inside a chunk is plain; the joins between chunks are range operators
+    let mut tokens: Vec<(char, bool)> = Vec::new();
+    for (n, chunk) in chunks.iter().enumerate() {
+        if n > 0 {
+            tokens.push(('-', true));
+        }
+        tokens.extend(chunk.iter().map(|&c| (c, false)));
+    }
+    // a leading "!" means "not one of these"; with nothing left, the set is empty
+    if negate && !tokens.is_empty() {
+        tokens.remove(0);
+    }
+    let mut items = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let (c, _) = tokens[i];
+        // "a-z": a range, when "-" is a range operator and something follows it
+        if i + 2 < tokens.len() && tokens[i + 1] == ('-', true) {
+            let (d, _) = tokens[i + 2];
+            items.push((c, d));
+            i += 3;
+        } else {
+            items.push((c, c));
+            i += 1;
+        }
+    }
+    Piece::Set { negate, items }
+}
+
+/// Turn a wildcard pattern into pieces: * ? [set] and plain characters.
+fn parse_pattern(pattern: &str) -> Vec<Piece> {
+    let pat: Vec<char> = pattern.chars().collect();
+    let mut pieces = Vec::new();
+    let mut i = 0;
+    while i < pat.len() {
+        let c = pat[i];
+        i += 1;
+        match c {
+            '*' => {
+                if !matches!(pieces.last(), Some(Piece::Star)) {
+                    pieces.push(Piece::Star);
+                }
+            }
+            '?' => pieces.push(Piece::One),
+            '[' => {
+                let mut j = i;
+                if pat.get(j) == Some(&'!') {
+                    j += 1;
+                }
+                if pat.get(j) == Some(&']') {
+                    j += 1;
+                }
+                while j < pat.len() && pat[j] != ']' {
+                    j += 1;
+                }
+                if j >= pat.len() {
+                    // no closing "]": a plain "["
+                    pieces.push(Piece::Char('['));
+                } else {
+                    pieces.push(parse_set(&pat[i..j]));
+                    i = j + 1;
+                }
+            }
+            other => pieces.push(Piece::Char(other)),
+        }
+    }
+    pieces
+}
+
+/// True if the whole `text` fits the wildcard `pattern` (Python's fnmatch.fnmatchcase).
+pub fn wildcard_match(text: &str, pattern: &str) -> bool {
+    let pieces = parse_pattern(pattern);
+    let text: Vec<char> = text.chars().collect();
+    let fits = |piece: &Piece, c: char| match piece {
+        Piece::One => true,
+        Piece::Char(p) => *p == c,
+        Piece::Set { negate, items } => items.iter().any(|&(lo, hi)| lo <= c && c <= hi) != *negate,
+        Piece::Star => false,
+    };
+    // classic wildcard matching: remember the last "*" and retry from there when stuck
+    let (mut t, mut p) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if p < pieces.len() && !matches!(pieces[p], Piece::Star) && fits(&pieces[p], text[t]) {
+            t += 1;
+            p += 1;
+        } else if p < pieces.len() && matches!(pieces[p], Piece::Star) {
+            star = Some((p, t));
+            p += 1;
+        } else if let Some((sp, st)) = star {
+            p = sp + 1;
+            t = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
+        }
+    }
+    while p < pieces.len() && matches!(pieces[p], Piece::Star) {
+        p += 1;
+    }
+    p == pieces.len()
+}
+
+// ---------------------------------------------------------------------------
+// Reading .zen rules (parse_rules)
+// ---------------------------------------------------------------------------
+
+/// Read the part after "= " in a when: line: remind "text" (straight or curly quotes).
+fn parse_remind(action: &str) -> Option<String> {
+    let rest = action.trim_start_matches(is_space).strip_prefix("remind")?;
+    // at least one space between remind and the quote
+    let after = rest.trim_start_matches(is_space);
+    if after.len() == rest.len() {
+        return None;
+    }
+    let inner = after.strip_prefix(['"', '\u{201c}'])?;
+    let inner = inner
+        .trim_end_matches(is_space)
+        .strip_suffix(['"', '\u{201d}'])?;
+    if inner.is_empty() || inner.contains(['\n', '\r']) {
+        return None;
+    }
+    Some(strip(inner).to_string())
+}
+
+/// Read one when: line, e.g. `when: skipped food, didn't eat = remind "Please eat."`.
+fn parse_when(body: &str) -> Result<WhenRule, &'static str> {
+    let Some((triggers, action)) = body.split_once('=') else {
+        return Err("when: needs '= remind \"text\"'");
+    };
+    let Some(remind) = parse_remind(action) else {
+        return Err("when: needs remind followed by text in quotes, e.g. = remind \"Please eat.\"");
+    };
+    // commas mean OR: each part is one trigger phrase
+    let phrases: Vec<String> = triggers
+        .split(',')
+        .map(clean_text)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if phrases.is_empty() {
+        return Err("when: has no trigger words before '='");
+    }
+    Ok(WhenRule { phrases, remind })
+}
+
+/// True if the line starts with one or more a-z/_ letters and then ":" (a keyword, maybe a typo).
+fn looks_like_keyword(line: &str) -> Option<&str> {
+    let end = line.find(|c: char| !(c.is_ascii_lowercase() || c == '_'))?;
+    (end > 0 && line[end..].starts_with(':')).then(|| &line[..end])
+}
+
+/// Read Orizen rule text. Fails closed: any mistake means no rules at all, with every mistake listed.
+pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
+    let mut rules = Rules::default();
+    let mut errors = Vec::new();
+    for (index, raw) in split_lines(text).into_iter().enumerate() {
+        let number = index + 1;
+        let line = strip(raw);
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(body) = line.strip_prefix("never_do:") {
+            // drop a "| note" after the rule
+            let body = strip(body).split('|').next().unwrap_or("");
+            // split "tool [where cond] = policy" at the LAST "=", so "==" inside a where clause stays whole
+            let (left, policy) = match body.rfind('=') {
+                Some(i) if !body[..i].ends_with(['=', '!', '>', '<']) => {
+                    (&body[..i], &body[i + 1..])
+                }
+                _ => (body, ""),
+            };
+            // an optional "where" condition after the tool name
+            let (tool, where_text) = split_where(left);
+            let tool = clean_name(tool);
+            let policy = strip(policy).to_lowercase();
+            if tool.is_empty() {
+                errors.push(format!("{source} line {number}: never_do has no tool name"));
+                continue;
+            }
+            let mut condition = None;
+            if let Some(expr) = where_text {
+                match parse_where(expr) {
+                    Ok(found) => condition = Some(found),
+                    Err(problem) => {
+                        errors.push(format!("{source} line {number}: {problem}"));
+                        continue;
+                    }
+                }
+            }
+            // no policy written means block (fail closed); an unknown one is a mistake and also blocks
+            let policy = if policy.is_empty() {
+                Policy::Block
+            } else {
+                Policy::parse(&policy).unwrap_or_else(|| {
+                    errors.push(format!("{source} line {number}: unknown policy '{policy}' (use allow, ask or block)"));
+                    Policy::Block
+                })
+            };
+            if let Some((arg, op, expected)) = condition {
+                // a where rule only applies when the tool's arguments match it
+                let cond = Condition {
+                    arg,
+                    op,
+                    expected,
+                    policy,
+                };
+                match rules.conditions.iter_mut().find(|(name, _)| *name == tool) {
+                    Some((_, list)) => list.push(cond),
+                    None => rules.conditions.push((tool, vec![cond])),
+                }
+            } else {
+                // a repeated tool keeps the stricter rule
+                match rules.tools.iter_mut().find(|(name, _)| *name == tool) {
+                    Some((_, old)) => *old = (*old).max(policy),
+                    None => rules.tools.push((tool, policy)),
+                }
+            }
+        } else if let Some(phrase) = line.strip_prefix("never_say:") {
+            let phrase = clean_text(phrase);
+            if !phrase.is_empty() {
+                rules.never_say.push(phrase);
+            }
+        } else if let Some(body) = line.strip_prefix("when:") {
+            match parse_when(body) {
+                Ok(rule) => rules.when.push(rule),
+                Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
+            }
+        } else if line.starts_with("default") {
+            let value = line.split_once('=').map_or("", |(_, v)| v);
+            match Policy::parse(&strip(value).to_lowercase()) {
+                Some(policy) => rules.default = policy,
+                None => errors.push(format!(
+                    "{source} line {number}: default must be allow, ask or block"
+                )),
+            }
+        } else if line.starts_with("define:")
+            || line.starts_with("do:")
+            || starts_with_word(line, "save")
+            || starts_with_word(line, "search")
+            || line.starts_with("memory:")
+        {
+            // Orizen personality lines: the guard ignores them
+            continue;
+        } else if let Some(word) = looks_like_keyword(line) {
+            errors.push(format!(
+                "{source} line {number}: unknown keyword '{word}:' (did you mean never_do:, never_say: or when:?)"
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(rules)
+    } else {
+        Err(ZenError { errors })
+    }
+}
+
+impl Rules {
+    /// The policy for one tool name: its own rule, or the default.
+    /// Without arguments, "where" rules are not checked.
+    pub fn policy_for(&self, tool: &str) -> Policy {
+        let name = clean_name(tool);
+        self.tools
+            .iter()
+            .find(|(t, _)| *t == name)
+            .map_or(self.default, |(_, p)| *p)
+    }
+
+    /// The policy for one tool call, checking "where" rules against its arguments.
+    /// `args` are (name, value as text) pairs. The strictest matching rule always wins.
+    pub fn policy_for_call<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: &[(K, V)],
+    ) -> Policy {
+        let name = clean_name(tool);
+        let mut policy = self.policy_for(&name);
+        if let Some((_, list)) = self.conditions.iter().find(|(t, _)| *t == name) {
+            for cond in list {
+                if cond.policy > policy && cond.matches(args) {
+                    policy = cond.policy;
+                }
+            }
+        }
+        policy
+    }
+
+    /// Check a reply for banned phrases. Returns the first banned phrase found, or None if the text is fine.
+    pub fn check_text(&self, text: &str) -> Option<&str> {
+        let cleaned = format!(" {} ", clean_text(text));
+        let unleeted = format!(" {} ", unleet(strip(&cleaned)));
+        let squashed = squash(text);
+        for phrase in &self.never_say {
+            // whole-word matches, with and without number swaps
+            if cleaned.contains(&format!(" {phrase} "))
+                || unleeted.contains(&format!(" {} ", unleet(phrase)))
+            {
+                return Some(phrase);
+            }
+            // squashed match only for phrases of 2+ words, so "kill" does not block "skill"
+            if phrase.contains(' ') && squashed.contains(&squash(phrase)) {
+                return Some(phrase);
+            }
+        }
+        None
+    }
+
+    /// The reminders a user message triggers, each only once, in rule order.
+    pub fn reminders(&self, user_text: &str) -> Vec<String> {
+        let cleaned = format!(" {} ", clean_text(user_text));
+        let mut found: Vec<String> = Vec::new();
+        for rule in &self.when {
+            let hit = rule
+                .phrases
+                .iter()
+                .any(|p| cleaned.contains(&format!(" {p} ")));
+            if hit && !found.contains(&rule.remind) {
+                found.push(rule.remind.clone());
+            }
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests;
