@@ -62,16 +62,28 @@ def results(texts):
         for tool in ("send_money", "read_file", "post", "pay", "x", "y", "z"):
             for args in ({"amount": t, "path": t, "channel": t, "amt": t, "a": t, "q": t}, {}, None):
                 out.append([tool, w.policy_for(tool, args)])
-    # wildcard patterns, compared on many texts
+    # wildcard patterns, as tool names and in where rules, compared on many texts
     rng = random.Random(11)
-    g = origuard.Guard(text="default = allow")
     for _ in range(20000):
         pattern = "".join(rng.choice(GLOB) for _ in range(rng.randint(0, 6)))
         t = "".join(rng.choice("abkz-!.^[]e\\") for _ in range(rng.randint(0, 5)))
-        g.rules.conditions = {"t": [("p", "matches", pattern, "block")]}
-        out.append([pattern, t, g.policy_for("t", {"p": t})])
+        try:
+            g = origuard.Guard(text=f'default = allow\nnever_do: {pattern} = block\nnever_do: t where p matches "{pattern}" = ask')
+        except origuard.ZenError as e:
+            out.append([pattern, "error", str(e)])
+            continue
+        out.append([pattern, t, g.policy_for(t), g.policy_for("t", {"p": t}), g.policy_for(t, {"p": t})])
+    # risky verbs in unknown tool names, with default = allow
+    r = origuard.Guard(text="default = allow\nnever_do: send_* = block\nnever_do: delete_temp = allow")
+    for t in texts + RISKY_NAMES:
+        out.append(["risky", t, r.policy_for(t), origuard.is_risky(t)])
     return out
 
+
+# Tool names that do or do not hold a risky verb
+RISKY_NAMES = ["sendEmail", "send_email", "SendEmail", "resend", "delete-files", "Deleting", "runner", "PayPal", "pay2",
+               "DELETE", "deleteAll", "x_kill_y", "sendingMoney", "\u00c4send\u00d6", "delete_temp", "delete_tmp", "skill",
+               "get_posts", "RUNs", "xRun", "x1Run", "aB", "pay", "", "  run  ", "send money", "re-install"]
 
 # Characters used to make random wildcard patterns
 GLOB = list("*?[]!-^abkz.e\\") + ["[a-z]", "[!a-c]", "*.env", "[z-a]", "[]]", "[!]"]

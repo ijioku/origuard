@@ -317,6 +317,60 @@ def _match_where(cond, kwargs):
     return False
 
 
+# True if a tool name is a pattern such as "delete_*" rather than one exact name
+def is_pattern(name):
+    return any(c in name for c in "*?[")
+
+
+# Verbs that make an unknown tool risky: with default = allow, such a tool still asks first
+RISKY_VERBS = ("delete", "remove", "drop", "destroy", "erase", "wipe", "purge", "truncate", "overwrite",
+               "pay", "transfer", "withdraw", "refund", "charge", "buy", "purchase",
+               "send", "publish", "upload",
+               "run", "exec", "execute", "shell", "sudo", "chmod", "install", "uninstall", "deploy",
+               "kill", "shutdown", "reboot")
+
+
+# True if a tool name holds a risky verb as one of its words: "send_email", "sendEmail", "delete-files"
+def is_risky(tool):
+    # split at anything that is not an ASCII letter or digit, and where a small letter meets a capital
+    words, word, prev = [], "", ""
+    for c in str(tool):
+        if not (c.isascii() and c.isalnum()):
+            words.append(word)
+            word, prev = "", c
+            continue
+        if "A" <= c <= "Z" and "a" <= prev <= "z":
+            words.append(word)
+            word = ""
+        word += c.lower()
+        prev = c
+    words.append(word)
+    # a form of the verb counts too: "sends", "sending", and "deleting" for "delete"
+    return any(w and (_same_word(w, v) or (v.endswith("e") and _same_word(w, v[:-1])))
+               for w in words for v in RISKY_VERBS)
+
+
+# The policy for a tool with no "where" checks: its own rule, else the strictest matching pattern, else the default
+def _base_policy(rules, tool):
+    name = clean_name(tool)
+    if name in rules.tools:
+        return rules.tools[name]
+    found = [p for t, p in rules.tools.items() if is_pattern(t) and fnmatch.fnmatchcase(name, t)]
+    if found:
+        return max(found, key=STRENGTH.get)
+    # an unknown risky tool asks first, even with default = allow
+    if rules.default == "allow" and is_risky(tool):
+        return "ask"
+    return rules.default
+
+
+# Every "where" rule for a tool: its own, plus those written for a pattern that matches it
+def _conditions_for(rules, name):
+    for key, conds in rules.conditions.items():
+        if key == name or (is_pattern(key) and fnmatch.fnmatchcase(name, key)):
+            yield from conds
+
+
 # Save a tool rule, but never let a later rule make an earlier one weaker
 def _set_rule(rules, tool, policy):
     # look up any rule already saved for this tool
@@ -472,6 +526,8 @@ class Guard:
             source = "<text>"
         # parse the rules (raises ZenError if they are broken)
         self.rules = parse_rules(text or "", source)
+        # with the Rust engine, keep the rules ready inside it so each check skips re-reading them
+        self._engine = None if _native is None else _native.Engine(text or "", source)
         # the function that asks a human yes/no; apps can swap in a button or WhatsApp message
         self.on_ask = on_ask
         # optional file where every decision is written down
@@ -479,17 +535,15 @@ class Guard:
 
     # Work out the policy for one tool name (plus optional kwargs for where-rules), strictest match always wins
     def policy_for(self, tool, kwargs=None):
-        name = clean_name(tool)
         # the Rust engine makes the same decision; argument values are passed as text, like str(value) below
-        if _native is not None:
-            base = self.rules.tools.get(name, self.rules.default)
+        if self._engine is not None:
             args = None if kwargs is None else [(str(k), str(v)) for k, v in kwargs.items()]
-            return _native.policy_for(base, list(self.rules.conditions.get(name, ())), args)
-        # start with the tool's base rule, or the default if it has none
-        policy = self.rules.tools.get(name, self.rules.default)
+            return self._engine.policy_for(str(tool), args)
+        # start with the tool's own rule, a matching pattern rule, or the default
+        policy = _base_policy(self.rules, tool)
         # check any argument-level "where" rules for this tool; keep whichever matching policy is strictest
         if kwargs is not None:
-            for arg, op, expected, cond_policy in self.rules.conditions.get(name, ()):
+            for arg, op, expected, cond_policy in _conditions_for(self.rules, clean_name(tool)):
                 if _match_where((arg, op, expected), kwargs):
                     if STRENGTH[cond_policy] > STRENGTH[policy]:
                         policy = cond_policy
@@ -512,7 +566,7 @@ class Guard:
         # clean the tool name for matching and logging
         name = clean_name(tool)
         # find out what the rules say (evaluating any argument-level where conditions too)
-        policy = self.policy_for(name, kwargs)
+        policy = self.policy_for(tool, kwargs)
         # blocked tools never run, whatever anyone says
         if policy == "block":
             return self._refuse(name, "blocked", kwargs)
@@ -545,7 +599,7 @@ class Guard:
     # The same lock for async code: waits for an async on_ask and an async tool
     async def acall(self, tool, func, **kwargs):
         name = clean_name(tool)
-        policy = self.policy_for(name, kwargs)
+        policy = self.policy_for(tool, kwargs)
         if policy == "block":
             return self._refuse(name, "blocked", kwargs)
         if policy == "ask":
@@ -600,8 +654,8 @@ class Guard:
     # Check an AI reply (or user message) for banned phrases; returns (ok, phrase)
     def check_text(self, text):
         # the Rust engine does the same checks, faster
-        if _native is not None:
-            phrase = _native.check_text(str(text), list(self.rules.never_say))
+        if self._engine is not None:
+            phrase = self._engine.check_text(str(text))
             return (not phrase), phrase
         # clean the text the same way the phrases were cleaned
         cleaned = f" {clean_text(text)} "
@@ -623,8 +677,8 @@ class Guard:
     # Find the when: reminders a user message triggers; returns a list of reminder texts (each only once)
     def reminders(self, user_text):
         # the Rust engine does the same matching, faster
-        if _native is not None:
-            return _native.reminders(str(user_text), [(list(p), t) for p, t in self.rules.when])
+        if self._engine is not None:
+            return self._engine.reminders(str(user_text))
         # clean the message like the trigger phrases were cleaned, with spaces at both ends for whole-word matching
         cleaned = f" {clean_text(user_text)} "
         # collect the matching reminders

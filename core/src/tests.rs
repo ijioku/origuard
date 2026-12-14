@@ -211,3 +211,81 @@ fn instead_lines_are_advice_not_locks() {
     let e = parse_rules("never_do: skip a part = write it in one line", "t").unwrap_err();
     assert!(e.errors[0].contains("instead:"));
 }
+
+#[test]
+fn wildcard_tool_names() {
+    let r = parse_rules(
+        "never_do: delete_* = block\nnever_do: delete_temp = allow\nnever_do: send_* where to matches \"*@evil.com\" = block\nnever_do: send_* = ask",
+        "t",
+    )
+    .unwrap();
+    assert_eq!(r.policy_for("delete_backup"), Policy::Block);
+    assert_eq!(r.policy_for("Delete Everything"), Policy::Block);
+    // an exact rule beats a pattern
+    assert_eq!(r.policy_for("delete_temp"), Policy::Allow);
+    assert_eq!(r.policy_for("send_email"), Policy::Ask);
+    assert_eq!(
+        r.policy_for_call("send_email", &[("to", "boss@evil.com")]),
+        Policy::Block
+    );
+    assert_eq!(
+        r.policy_for_call("send_email", &[("to", "me@ok.com")]),
+        Policy::Ask
+    );
+}
+
+#[test]
+fn risky_tools_ask_even_when_default_is_allow() {
+    let r = parse_rules("default = allow\nnever_do: run_tests = allow", "t").unwrap();
+    for name in [
+        "send_email",
+        "sendEmail",
+        "delete-files",
+        "Deleting",
+        "pay",
+        "x_kill_y",
+    ] {
+        assert_eq!(r.policy_for(name), Policy::Ask, "{name}");
+    }
+    for name in [
+        "read_file",
+        "skill",
+        "runner",
+        "get_posts",
+        "run_tests",
+        "resend",
+    ] {
+        assert_eq!(r.policy_for(name), Policy::Allow, "{name}");
+    }
+    // a block default is never weakened
+    let b = parse_rules("default = block", "t").unwrap();
+    assert_eq!(b.policy_for("send_email"), Policy::Block);
+}
+
+#[test]
+fn prepared_phrases_match_the_slow_path() {
+    let r = parse_rules(
+        "never_say: you are useless\nnever_say: shut up\nnever_say: kill\nnever_say: useless",
+        "t",
+    )
+    .unwrap();
+    let mut slow = r.clone();
+    slow.prepared = Default::default();
+    for text in [
+        "u r us3l3ss",
+        "sh ut up",
+        "great skill",
+        "you are u.s.e.l.e.s.s and useless",
+        "useless, you are useless",
+        "k1ll",
+        "",
+        "fine",
+    ] {
+        assert_eq!(r.check_text(text), slow.check_text(text), "{text}");
+    }
+    // the first phrase in rule order wins, wherever it sits in the text
+    assert_eq!(
+        r.check_text("useless, you are useless"),
+        Some("you are useless")
+    );
+}

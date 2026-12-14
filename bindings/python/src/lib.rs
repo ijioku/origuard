@@ -61,68 +61,42 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
     ))
 }
 
-/// Read a policy word sent from Python; anything unknown is treated as block (fail closed).
-fn policy(word: &str) -> core::Policy {
-    core::Policy::parse(word).unwrap_or(core::Policy::Block)
+/// Parsed .zen rules kept inside Rust, so each check skips re-reading them. Guard uses one of these.
+#[pyclass(frozen)]
+struct Engine {
+    rules: core::Rules,
 }
 
-/// The policy for a tool call, starting from its `base` policy. `args` is None (skip where rules) or (name, str(value)) pairs.
-/// `conditions` holds (arg, op, value, policy) for this tool only; value is a float for number operators.
-#[pyfunction]
-#[pyo3(signature = (base, conditions, args=None))]
-fn policy_for(
-    base: &str,
-    conditions: Vec<(String, String, Bound<'_, PyAny>, String)>,
-    args: Option<Vec<(String, String)>>,
-) -> PyResult<&'static str> {
-    let mut result = policy(base);
-    let Some(args) = args else {
-        return Ok(result.as_str());
-    };
-    for (arg, op_text, value, pol) in conditions {
-        let Some(op) = core::Op::parse(&op_text) else {
-            continue;
-        };
-        let expected = if op.is_numeric() {
-            core::Expected::Number(value.extract::<f64>()?)
-        } else {
-            core::Expected::Text(value.str()?.to_string())
-        };
-        let cond = core::Condition {
-            arg,
-            op,
-            expected,
-            policy: policy(&pol),
-        };
-        if cond.policy > result && cond.matches(&args) {
-            result = cond.policy;
+#[pymethods]
+impl Engine {
+    /// Read rule text; raises ValueError listing every mistake.
+    #[new]
+    #[pyo3(signature = (text, source="<rules>"))]
+    fn new(text: &str, source: &str) -> PyResult<Self> {
+        core::parse_rules(text, source)
+            .map(|rules| Engine { rules })
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    }
+
+    /// "allow", "ask" or "block" for a tool. `args` is None (skip where rules) or (name, str(value)) pairs.
+    #[pyo3(signature = (tool, args=None))]
+    fn policy_for(&self, tool: &str, args: Option<Vec<(String, String)>>) -> &'static str {
+        match args {
+            None => self.rules.policy_for(tool),
+            Some(args) => self.rules.policy_for_call(tool, &args),
         }
+        .as_str()
     }
-    Ok(result.as_str())
-}
 
-/// Check text against already-cleaned banned phrases; returns the phrase found, or "".
-#[pyfunction]
-fn check_text(text: &str, never_say: Vec<String>) -> String {
-    let rules = core::Rules {
-        never_say,
-        ..Default::default()
-    };
-    rules.check_text(text).unwrap_or("").to_string()
-}
-
-/// The reminders a message triggers, from (phrases, reminder) pairs.
-#[pyfunction]
-fn reminders(text: &str, when: Vec<(Vec<String>, String)>) -> Vec<String> {
-    let when = when
-        .into_iter()
-        .map(|(phrases, remind)| core::WhenRule { phrases, remind })
-        .collect();
-    core::Rules {
-        when,
-        ..Default::default()
+    /// The first banned phrase in the text, or "".
+    fn check_text(&self, text: &str) -> String {
+        self.rules.check_text(text).unwrap_or("").to_string()
     }
-    .reminders(text)
+
+    /// The reminders a message triggers, each only once.
+    fn reminders(&self, text: &str) -> Vec<String> {
+        self.rules.reminders(text)
+    }
 }
 
 /// The first blocked word or phrase found in the text, or "".
@@ -156,9 +130,7 @@ fn squash(text: &str) -> String {
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_rules, m)?)?;
-    m.add_function(wrap_pyfunction!(policy_for, m)?)?;
-    m.add_function(wrap_pyfunction!(check_text, m)?)?;
-    m.add_function(wrap_pyfunction!(reminders, m)?)?;
+    m.add_class::<Engine>()?;
     m.add_function(wrap_pyfunction!(find_word, m)?)?;
     m.add_function(wrap_pyfunction!(classify, m)?)?;
     m.add_function(wrap_pyfunction!(clean_name, m)?)?;

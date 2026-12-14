@@ -58,6 +58,24 @@ pub struct Rules {
     pub never_say: Vec<String>,
     /// reminder rules
     pub when: Vec<WhenRule>,
+    /// banned phrases in ready-to-match forms, built once by `prepare` (parse_rules calls it)
+    #[doc(hidden)]
+    pub prepared: Prepared,
+}
+
+/// Banned phrases cleaned once, plus an index by first word, so a reply check does not redo the work for every phrase.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Prepared {
+    /// how many phrases this was built from; if never_say changed since, the slow path is used
+    count: usize,
+    /// each phrase as words, plain and with number swaps undone
+    plain: Vec<Vec<String>>,
+    unleet: Vec<Vec<String>>,
+    /// letters-only form, only for phrases of 2+ words
+    squashed: Vec<Option<String>>,
+    /// first word -> phrase numbers, for both forms
+    by_first: std::collections::HashMap<String, Vec<usize>>,
+    by_first_unleet: std::collections::HashMap<String, Vec<usize>>,
 }
 
 impl Default for Rules {
@@ -68,6 +86,7 @@ impl Default for Rules {
             default: Policy::Ask,
             never_say: Vec::new(),
             when: Vec::new(),
+            prepared: Prepared::default(),
         }
     }
 }
@@ -998,33 +1017,146 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
         }
     }
     if errors.is_empty() {
+        rules.prepare();
         Ok(rules)
     } else {
         Err(ZenError { errors })
     }
 }
 
+/// True if a tool name is a pattern such as "delete_*" rather than one exact name.
+pub fn is_pattern(name: &str) -> bool {
+    name.contains(['*', '?', '['])
+}
+
+/// Verbs that make an unknown tool risky. With `default = allow`, such a tool still asks first.
+pub const RISKY_VERBS: [&str; 31] = [
+    "delete",
+    "remove",
+    "drop",
+    "destroy",
+    "erase",
+    "wipe",
+    "purge",
+    "truncate",
+    "overwrite",
+    "pay",
+    "transfer",
+    "withdraw",
+    "refund",
+    "charge",
+    "buy",
+    "purchase",
+    "send",
+    "publish",
+    "upload",
+    "run",
+    "exec",
+    "execute",
+    "shell",
+    "sudo",
+    "chmod",
+    "install",
+    "uninstall",
+    "deploy",
+    "kill",
+    "shutdown",
+    "reboot",
+];
+
+/// True if a tool name holds a risky verb as one of its words: "send_email", "sendEmail", "delete-files", "Deleting".
+/// Words are split at anything that is not an ASCII letter or digit, and where a small letter meets a capital.
+pub fn is_risky(tool: &str) -> bool {
+    let chars: Vec<char> = tool.chars().collect();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_ascii_alphanumeric() {
+            words.push(std::mem::take(&mut word));
+            continue;
+        }
+        if c.is_ascii_uppercase() && i > 0 && chars[i - 1].is_ascii_lowercase() {
+            words.push(std::mem::take(&mut word));
+        }
+        word.push(c.to_ascii_lowercase());
+    }
+    words.push(word);
+    words
+        .iter()
+        .any(|w| !w.is_empty() && RISKY_VERBS.iter().any(|v| verb_form(w, v)))
+}
+
+/// True if a word is a form of a verb: "sends", "sending", and also "deleting" for "delete".
+fn verb_form(word: &str, verb: &str) -> bool {
+    same_word(word, verb)
+        || verb
+            .strip_suffix('e')
+            .is_some_and(|stem| same_word(word, stem))
+}
+
+/// True if a phrase's words appear in `tokens` starting at `start`.
+fn words_at(tokens: &[&str], start: usize, words: &[String]) -> bool {
+    tokens.len() - start >= words.len() && words.iter().zip(&tokens[start..]).all(|(w, t)| w == t)
+}
+
 impl Rules {
-    /// The policy for one tool name: its own rule, or the default.
+    /// Build the ready-to-match phrase forms. parse_rules does this; call it again after changing never_say by hand.
+    pub fn prepare(&mut self) {
+        let mut p = Prepared {
+            count: self.never_say.len(),
+            ..Default::default()
+        };
+        for (i, phrase) in self.never_say.iter().enumerate() {
+            let plain: Vec<String> = phrase.split(' ').map(str::to_string).collect();
+            let unleeted: Vec<String> = plain.iter().map(|w| unleet(w)).collect();
+            p.by_first.entry(plain[0].clone()).or_default().push(i);
+            p.by_first_unleet
+                .entry(unleeted[0].clone())
+                .or_default()
+                .push(i);
+            p.squashed
+                .push(phrase.contains(' ').then(|| squash(phrase)));
+            p.plain.push(plain);
+            p.unleet.push(unleeted);
+        }
+        self.prepared = p;
+    }
+
+    /// The policy for one tool name: its own rule, else the strictest matching pattern rule ("delete_*"), else the default.
+    /// With `default = allow`, an unknown tool whose name holds a risky verb (delete, pay, send, run...) asks first.
     /// Without arguments, "where" rules are not checked.
     pub fn policy_for(&self, tool: &str) -> Policy {
         let name = clean_name(tool);
-        self.tools
+        if let Some((_, p)) = self.tools.iter().find(|(t, _)| *t == name) {
+            return *p;
+        }
+        let from_patterns = self
+            .tools
             .iter()
-            .find(|(t, _)| *t == name)
-            .map_or(self.default, |(_, p)| *p)
+            .filter(|(t, _)| is_pattern(t) && wildcard_match(&name, t))
+            .map(|(_, p)| *p)
+            .max();
+        match from_patterns {
+            Some(p) => p,
+            None if self.default == Policy::Allow && is_risky(tool) => Policy::Ask,
+            None => self.default,
+        }
     }
 
     /// The policy for one tool call, checking "where" rules against its arguments.
     /// `args` are (name, value as text) pairs. The strictest matching rule always wins.
+    /// "where" rules written for a pattern ("send_* where ...") apply to every tool it matches.
     pub fn policy_for_call<K: AsRef<str>, V: AsRef<str>>(
         &self,
         tool: &str,
         args: &[(K, V)],
     ) -> Policy {
         let name = clean_name(tool);
-        let mut policy = self.policy_for(&name);
-        if let Some((_, list)) = self.conditions.iter().find(|(t, _)| *t == name) {
+        let mut policy = self.policy_for(tool);
+        for (key, list) in &self.conditions {
+            if *key != name && !(is_pattern(key) && wildcard_match(&name, key)) {
+                continue;
+            }
             for cond in list {
                 if cond.policy > policy && cond.matches(args) {
                     policy = cond.policy;
@@ -1034,19 +1166,57 @@ impl Rules {
         policy
     }
 
-    /// Check a reply for banned phrases. Returns the first banned phrase found, or None if the text is fine.
+    /// Check a reply for banned phrases. Returns the first banned phrase (in rule order) found, or None if the text is fine.
     pub fn check_text(&self, text: &str) -> Option<&str> {
+        if self.prepared.count != self.never_say.len() {
+            return self.check_text_slow(text);
+        }
+        if self.never_say.is_empty() {
+            return None;
+        }
+        let p = &self.prepared;
+        let cleaned = clean_text(text);
+        let unleeted = unleet(&cleaned);
+        let plain_tokens: Vec<&str> = cleaned.split(' ').filter(|w| !w.is_empty()).collect();
+        let unleet_tokens: Vec<&str> = unleeted.split(' ').filter(|w| !w.is_empty()).collect();
+        let mut best = usize::MAX;
+        // whole-word matches, with and without number swaps, found through the first-word index
+        for (tokens, index, forms) in [
+            (&plain_tokens, &p.by_first, &p.plain),
+            (&unleet_tokens, &p.by_first_unleet, &p.unleet),
+        ] {
+            for start in 0..tokens.len() {
+                if let Some(list) = index.get(tokens[start]) {
+                    for &i in list {
+                        if i < best && words_at(tokens, start, &forms[i]) {
+                            best = i;
+                        }
+                    }
+                }
+            }
+        }
+        // squashed match only for phrases of 2+ words, so "kill" does not block "skill"
+        let squashed = squash(text);
+        for (i, form) in p.squashed.iter().enumerate().take(best) {
+            if form.as_ref().is_some_and(|f| squashed.contains(f.as_str())) {
+                best = i;
+                break;
+            }
+        }
+        self.never_say.get(best).map(String::as_str)
+    }
+
+    /// check_text without the prepared forms: used when never_say was changed by hand.
+    fn check_text_slow(&self, text: &str) -> Option<&str> {
         let cleaned = format!(" {} ", clean_text(text));
         let unleeted = format!(" {} ", unleet(strip(&cleaned)));
         let squashed = squash(text);
         for phrase in &self.never_say {
-            // whole-word matches, with and without number swaps
             if cleaned.contains(&format!(" {phrase} "))
                 || unleeted.contains(&format!(" {} ", unleet(phrase)))
             {
                 return Some(phrase);
             }
-            // squashed match only for phrases of 2+ words, so "kill" does not block "skill"
             if phrase.contains(' ') && squashed.contains(&squash(phrase)) {
                 return Some(phrase);
             }
