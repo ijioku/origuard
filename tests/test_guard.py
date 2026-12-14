@@ -370,3 +370,27 @@ class InsteadTests(unittest.TestCase):
         with self.assertRaises(ZenError) as e:
             parse_rules("never_do: skip a part = write it in one line")
         self.assertIn("instead:", str(e.exception))
+
+
+class PatternAndRiskyTests(unittest.TestCase):
+    def test_wildcard_tool_names(self):
+        g = Guard(text='never_do: delete_* = block\nnever_do: delete_temp = allow\n'
+                       'never_do: send_* where to matches "*@evil.com" = block\nnever_do: send_* = ask')
+        self.assertEqual(g.policy_for("delete_backup"), "block")
+        self.assertEqual(g.policy_for("delete_temp"), "allow")
+        self.assertEqual(g.policy_for("send_email", {"to": "boss@evil.com"}), "block")
+        self.assertEqual(g.policy_for("send_email", {"to": "me@ok.com"}), "ask")
+
+    def test_risky_tools_ask_even_when_default_is_allow(self):
+        g = Guard(text="default = allow")
+        for name in ("send_email", "sendEmail", "delete-files", "pay"):
+            self.assertEqual(g.policy_for(name), "ask", name)
+        for name in ("read_file", "skill", "runner", "get_posts"):
+            self.assertEqual(g.policy_for(name), "allow", name)
+        self.assertEqual(Guard(text="default = block").policy_for("send_email"), "block")
+
+    def test_risky_tool_call_waits_for_a_human(self):
+        asked = []
+        g = Guard(text="default = allow", on_ask=lambda tool, details: asked.append(tool) or False)
+        self.assertIn("[DENIED]", g.call("sendEmail", lambda **k: "SENT", to="a"))
+        self.assertEqual(asked, ["sendemail"])

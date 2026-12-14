@@ -17,6 +17,7 @@ when: skipped food, no food = remind "Please eat something first. Health first."
 default = ask                  # tools with no rule (ask is the default if left out)
 never_do: send_money where amount > 5000 = block    # rules can look at the tool's arguments
 never_do: read_file where path matches "*.env" = block
+never_do: delete_* = block     # a pattern covers every tool it matches, including new ones
 ```
 
 `where` works with `>`, `>=`, `<`, `<=`, `==`, `!=`, `matches` (wildcards like `*.env`) and `contains`.
@@ -24,6 +25,9 @@ Text comparisons ignore case. If a number can't be read, or the argument is miss
 Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters that look Latin, full-width letters).
 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
+A tool's own rule beats a pattern rule (`never_do: delete_temp = allow` next to `delete_* = block`); among patterns, the strictest wins.
+With `default = allow`, a tool that has no rule but has a risky verb in its name (delete, pay, send, run, install and others) still asks first.
+Give it its own rule (`never_do: run_tests = allow`) to let it run.
 A typo such as `nevr_do:` stops startup and names the line.
 `define:`, `do:` and `instead:` lines are allowed in the same file and are ignored by the guard: they are advice for the AI.
 Use `instead:` for "don't do X, do Y" advice, e.g. `instead: skip a part = write it in one line`. `never_do:` only takes allow, ask or block,

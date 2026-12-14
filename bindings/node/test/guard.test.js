@@ -124,7 +124,7 @@ test("rules load from a .zen file path", () => {
 });
 
 test("rules see inside nested arguments", () => {
-  const g = new Guard({ text: "default = allow\nnever_do: pay where to contains evil = block" });
+  const g = new Guard({ text: "never_do: pay = allow\nnever_do: pay where to contains evil = block" });
   assert.equal(g.policyFor("pay", { to: { name: "Evil Corp" } }), "block");
   assert.equal(g.policyFor("pay", { to: ["friend"] }), "allow");
 });
@@ -132,4 +132,13 @@ test("rules see inside nested arguments", () => {
 test("lookalike letters are caught", () => {
   const g = new Guard({ text: "never_say: you are useless" });
   assert.deepEqual(g.checkText("you are usel\u0435ss"), [false, "you are useless"]);
+});
+
+test("wildcard tool names and risky verbs", async () => {
+  const g = new Guard({ text: "default = allow\nnever_do: delete_* = block\nnever_do: delete_temp = allow", onAsk: () => false });
+  assert.equal(g.policyFor("delete_backup"), "block");
+  assert.equal(g.policyFor("delete_temp"), "allow");
+  assert.equal(g.policyFor("sendEmail"), "ask");
+  assert.equal(g.policyFor("read_file"), "allow");
+  assert.match(await g.call("sendEmail", () => "SENT", { to: "a" }), /DENIED/);
 });

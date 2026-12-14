@@ -80,7 +80,8 @@ class Guard {
   // Check the rules, ask if needed, and only then run the real tool. Always returns a promise.
   async call(tool, func, args = {}) {
     const name = native.cleanName(tool);
-    const policy = this.policyFor(name, args);
+    // the raw name goes to the engine, so "sendEmail" is still seen as a risky "send" tool
+    const policy = this.policyFor(String(tool), args);
     // blocked tools never run, whatever anyone says
     if (policy === "block") {
       this._log(name, "blocked", args);

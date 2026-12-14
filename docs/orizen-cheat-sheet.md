@@ -9,10 +9,10 @@ Every line belongs to one of **3 layers**:
 
 | Keyword | Layer | Example | What it does | Locked by code? |
 |---|---|---|---|---|
-| `never_do:` | **LOCK** | `never_do: send_money = block` | Sets what happens when the AI tries a tool. | **Yes** |
+| `never_do:` | **LOCK** | `never_do: send_money = block` | Sets what happens when the AI tries a tool. Patterns work too: `never_do: delete_* = block`. A tool's own rule beats a pattern. | **Yes** |
 | `never_say:` | **LOCK** | `never_say: you are useless` | Phrase the AI's replies are checked for (catches split words, text-speak, dots, number swaps). | **Yes, by a phrase check** |
 | `when:` | **LOCK** | `when: skipped food, no food = remind "Please eat first."` | Checks the user's message (comma = OR) and always adds the reminder to the reply. | **Yes** |
-| `default =` | **LOCK** | `default = ask` | OriGuard: what happens to tools with no rule. Default is `ask`. | **Yes** |
+| `default =` | **LOCK** | `default = ask` | OriGuard: what happens to tools with no rule. Default is `ask`. With `allow`, tools with a risky verb in their name (delete, pay, send, run...) still ask. | **Yes** |
 | `define:` | **SETTING** or **GUIDE** | `define: main_model = qwen2.5:3b` / `define: name = Sage` | Sets a value. Models, speed, `name` and `user` are locked to `.zen` files; others guide the AI. | Known settings yes; rest no |
 | `do:` | **GUIDE** | `do: track food, water, sleep, mood` | An instruction the AI is asked to follow. | **No, guidance only** |
 | `instead:` | **GUIDE** | `instead: skip a part = write it in one line` | "Don't do X, do Y instead" advice for the AI. Never a lock. | **No, guidance only** |
