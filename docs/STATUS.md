@@ -1,0 +1,48 @@
+# OriGuard status
+
+A short handoff note: what works, what's next, and how to check it. Update it with every pull request.
+
+## Works today (main, v0.9.0)
+
+- **Engine:** in Rust (`core/`). Python wrapper (`origuard/`, `bindings/python/`), TypeScript wrapper (`bindings/node/`), and the gatekeeper web server for every other language (`gatekeeper/`).
+- **Orizen rules:**
+  - `never_do:`: allow, ask or block a tool. Supports `where` conditions, name patterns like `delete_*`, and rate limits like `more than 20 per hour`.
+  - `never_say:`: banned phrases, checked in replies and inside tool arguments.
+  - `when:`: reminders.
+  - `default =`: what happens to tools with no rule. Risky names still ask.
+  - `protect:`: secrets, emails, phones, cards, personal data, and injection.
+  - `test:`: rule tests.
+  - The guard ignores the advice lines `do:`, `instead:` and `define:`.
+- **Command:** `origuard check rules.zen` lists mistakes, shows what each rule does, and runs the `test:` lines.
+- **Builds:** CI builds wheels and npm packages for Windows, macOS (Intel and Apple), and Linux (x64 and ARM). Nothing is published to PyPI or npm yet; ask the owner first.
+- **Licence:** FSL-1.1-ALv2. Paid features will live in a separate package behind a signed licence key.
+
+## Next (roadmap phases)
+
+1. **Phase 1, left:** output-format checks (reply must be JSON or follow a template), then publish the free core.
+2. **Phase 2:**
+   - MCP gatekeeper (the first paid product)
+   - signed licence keys
+   - Slack or phone approvals
+   - rule packs
+   - other-language keywords, checked by native speakers
+3. **Phase 3:**
+   - model-based checks (injection, unsafe content with the always-blocked hard list, topics)
+   - tamper-proof audit log
+   - dashboard
+4. **Phase 4:**
+   - grounding checks
+   - data-leak tracking
+   - hosted gatekeeper
+
+## How to check everything
+
+```
+cargo test                                   # Rust engine and gatekeeper
+pip install -e . && python -m pytest tests   # Python, with the Rust engine
+ORIGUARD_PURE_PYTHON=1 python -m pytest tests  # Python fallback
+cd bindings/node && npm run build && npm test  # TypeScript
+python scripts/third_party_notices.py --check  # licence notices up to date
+```
+
+New rule features go in the Rust engine. The pure-Python fallback must refuse files that use them, rather than skip them silently. `tests/test_engines_match.py` compares the two engines on thousands of inputs.

@@ -51,6 +51,10 @@ class Rules:
         self.when = []
         # protect: data kinds, each one is (kind, "redact" or "block"); needs the Rust engine
         self.hide = []
+        # rate limits, each one is (tool, most uses, window in seconds, policy); needs the Rust engine
+        self.limits = []
+        # protect: injection; needs the Rust engine
+        self.check_injection = False
 
 
 # Make a tool name easy to compare: lowercase, spaces to underscores
@@ -507,8 +511,8 @@ def parse_rules(text, source="<rules>"):
             # anything else is a mistake; keep the safe default
             else:
                 errors.append(f"{source} line {number}: default must be allow, ask or block")
-        # define:, do:, instead:, save, search and memory: are Orizen personality lines; the guard ignores them
-        elif re.match(r"^(define:|do:|instead:|save\b|search\b|memory:)", line):
+        # define:, do:, instead:, save, search and memory: are Orizen personality lines, test: lines are rule tests; the guard ignores them
+        elif re.match(r"^(define:|do:|instead:|save\b|search\b|memory:|test:)", line):
             continue
         # any other "word:" line is probably a typo like "nevr_do:"
         elif re.match(r"^[a-z_]+:", line):
@@ -743,7 +747,7 @@ if _native is not None:
     def parse_rules(text, source="<rules>"):
         # Rust lists every mistake; turn them into the usual ZenError
         try:
-            tools, conditions, default, never_say, when, hide = _native.parse_rules(str(text), str(source))
+            tools, conditions, default, never_say, when, hide, limits, injection = _native.parse_rules(str(text), str(source))
         except ValueError as e:
             raise ZenError(str(e)) from None
         # fill a normal Rules object so apps that read guard.rules see no change
@@ -752,6 +756,8 @@ if _native is not None:
         rules.conditions = {tool: [tuple(c) for c in conds] for tool, conds in conditions.items()}
         rules.when = [(list(phrases), reminder) for phrases, reminder in when]
         rules.hide = [tuple(h) for h in hide]
+        rules.limits = [tuple(x) for x in limits]
+        rules.check_injection = injection
         return rules
 
     # Same cleanup as above, done in Rust

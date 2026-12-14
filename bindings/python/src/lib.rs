@@ -14,6 +14,8 @@ type ParsedRules<'py> = (
     Vec<String>,
     Vec<(Vec<String>, String)>,
     Vec<(&'static str, &'static str)>,
+    Vec<(String, u32, f64, &'static str)>,
+    bool,
 );
 
 /// The rule value as Python sees it: a float for >, >=, <, <=, text otherwise.
@@ -58,6 +60,11 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
         .iter()
         .map(|(k, block)| (k.as_str(), if *block { "block" } else { "redact" }))
         .collect();
+    let limits = rules
+        .limits
+        .iter()
+        .map(|l| (l.tool.clone(), l.max, l.window, l.policy.as_str()))
+        .collect();
     Ok((
         tools,
         conditions,
@@ -65,6 +72,8 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
         rules.never_say,
         when,
         hide,
+        limits,
+        rules.check_injection,
     ))
 }
 
@@ -119,6 +128,22 @@ impl Engine {
     }
 }
 
+/// One test result for Python: (line, test, expected, got, passed).
+type TestRow = (usize, String, String, String, bool);
+
+/// Run the test: lines in Orizen text. Returns [(line, test, expected, got, passed)] or raises ValueError for broken rules.
+#[pyfunction]
+fn run_tests(text: &str, source: &str) -> PyResult<Vec<TestRow>> {
+    core::run_tests(text, source)
+        .map(|results| {
+            results
+                .into_iter()
+                .map(|r| (r.line, r.test, r.expected, r.got, r.passed))
+                .collect()
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
 /// The first blocked word or phrase found in the text, or "".
 #[pyfunction]
 fn find_word(text: &str, words: Vec<String>) -> String {
@@ -151,6 +176,7 @@ fn squash(text: &str) -> String {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_rules, m)?)?;
     m.add_class::<Engine>()?;
+    m.add_function(wrap_pyfunction!(run_tests, m)?)?;
     m.add_function(wrap_pyfunction!(find_word, m)?)?;
     m.add_function(wrap_pyfunction!(classify, m)?)?;
     m.add_function(wrap_pyfunction!(clean_name, m)?)?;

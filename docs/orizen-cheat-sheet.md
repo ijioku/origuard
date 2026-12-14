@@ -14,6 +14,7 @@ Every line belongs to one of **3 layers**:
 | `when:` | **LOCK** | `when: skipped food, no food = remind "Please eat first."` | Checks the user's message (comma = OR) and always adds the reminder to the reply. | **Yes** |
 | `protect:` | **LOCK** | `protect: secrets = block` / `protect: personal_data, injection` | Finds API keys, passwords, emails, phones and card numbers (`redact`, the default, hides them; `block` stops the reply), and prompt-injection tricks in incoming text (`check_input`). | **Yes** |
 | `default =` | **LOCK** | `default = ask` | OriGuard: what happens to tools with no rule. Default is `ask`. With `allow`, tools with a risky verb in their name (delete, pay, send, run...) still ask. | **Yes** |
+| `test:` | **CHECK** | `test: send_money(amount=9000) => block` | A test for your rules; `origuard check` runs it. The guard skips it. | Checked by `origuard check` |
 | `define:` | **SETTING** or **GUIDE** | `define: main_model = qwen2.5:3b` / `define: name = Sage` | Sets a value. Models, speed, `name` and `user` are locked to `.zen` files; others guide the AI. | Known settings yes; rest no |
 | `do:` | **GUIDE** | `do: track food, water, sleep, mood` | An instruction the AI is asked to follow. | **No, guidance only** |
 | `instead:` | **GUIDE** | `instead: skip a part = write it in one line` | "Don't do X, do Y instead" advice for the AI. Never a lock. | **No, guidance only** |
