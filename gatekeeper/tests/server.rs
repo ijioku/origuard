@@ -198,3 +198,31 @@ fn broken_rules_stop_startup() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("line 1"));
 }
+
+#[test]
+fn one_slow_client_does_not_stop_the_others() {
+    let (mut child, port) = start(RULES, None);
+    // a client that promises a big body and never sends it
+    let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    slow.write_all(b"POST /check HTTP/1.1\r\nHost: x\r\nContent-Length: 900000\r\n\r\n{")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    let (status, body) = post_raw(port, "/check", r#"{"tool":"send_email"}"#, "");
+    assert_eq!(status, 200);
+    assert!(body.contains("ask"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    child.kill().unwrap();
+}
+
+#[test]
+fn chunked_bodies_are_refused() {
+    let (mut child, port) = start(RULES, None);
+    let (status, body) = send(
+        port,
+        "POST /check HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
+    assert_eq!(status, 411);
+    assert!(body.contains("block"));
+    child.kill().unwrap();
+}

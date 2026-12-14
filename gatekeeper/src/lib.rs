@@ -9,10 +9,16 @@
 //!   POST /check     {"tool": "send_money", "args": {"amount": 9000}} -> {"tool": "send_money", "policy": "block"}
 //!   POST /text      {"text": "you are useless"}  -> {"ok": false, "phrase": "you are useless"}
 //!   POST /reminders {"text": "I didn't eat"}      -> {"reminders": ["Please eat."]}
-//! Any error answer (4xx/5xx) must be treated as "block" by the app.
+//! Any error answer (4xx/5xx), or no answer, must be treated as "block" by the app.
+//! Every connection runs on its own thread with time limits, so one slow client can't hold up the others.
 
 use origuard_core as core;
 use serde_json::{json, Map, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Largest request body accepted, so a huge request can't use up memory.
 pub const MAX_BODY: usize = 1024 * 1024;
@@ -89,5 +95,201 @@ pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Ans
             Some(text) => (200, json!({ "reminders": rules.reminders(text) })),
             None => error(400, "\"text\" (text) is required"),
         },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The network part: a small HTTP/1.1 server with time limits.
+// Every connection gets its own thread, so one slow or stuck client can never hold up the others.
+// ---------------------------------------------------------------------------
+
+/// Most connections handled at once; past this, new ones get "busy" (which apps treat as block).
+pub const MAX_CONNECTIONS: usize = 64;
+/// Longest wait for any single read or write.
+pub const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest time one request may take from start to finish, so a client that trickles bytes is cut off.
+pub const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+/// Largest header block accepted.
+const MAX_HEADERS: usize = 16 * 1024;
+
+/// Compare two secrets in a time that doesn't depend on where they first differ.
+fn same_secret(given: &[u8], expected: &[u8]) -> bool {
+    if given.len() != expected.len() {
+        return false;
+    }
+    given
+        .iter()
+        .zip(expected)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+/// A request that was read in full: method, address, headers (lowercase names) and body.
+struct Request {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+/// Read bytes until `need` returns true, never past the deadline. Returns false on timeout or a closed connection.
+fn read_until(
+    stream: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    deadline: Instant,
+    need: impl Fn(&[u8]) -> bool,
+    max: usize,
+) -> bool {
+    let mut chunk = [0u8; 4096];
+    while !need(buf) {
+        if Instant::now() >= deadline || buf.len() > max {
+            return false;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    true
+}
+
+/// Read one request, or give the answer to send back when it can't be read.
+fn read_request(stream: &mut TcpStream) -> Result<Request, Answer> {
+    let deadline = Instant::now() + REQUEST_DEADLINE;
+    let mut buf = Vec::new();
+    let find_end = |b: &[u8]| b.windows(4).position(|w| w == b"\r\n\r\n");
+    if !read_until(
+        stream,
+        &mut buf,
+        deadline,
+        |b| find_end(b).is_some(),
+        MAX_HEADERS,
+    ) {
+        return Err(error(408, "request too slow, too large or incomplete"));
+    }
+    let end = find_end(&buf).unwrap_or(0);
+    let head = String::from_utf8_lossy(&buf[..end]).to_string();
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next().unwrap_or("").split(' ');
+    let (method, path) = (
+        first.next().unwrap_or("").to_string(),
+        first.next().unwrap_or("").to_string(),
+    );
+    if method.is_empty() || !path.starts_with('/') {
+        return Err(error(400, "bad request line"));
+    }
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+    if header("transfer-encoding").is_some() {
+        return Err(error(411, "send the body with Content-Length"));
+    }
+    let length: usize = match header("content-length") {
+        None => 0,
+        Some(v) => v.parse().map_err(|_| error(400, "bad Content-Length"))?,
+    };
+    if length > MAX_BODY {
+        return Err(error(413, "request too large"));
+    }
+    let mut body = buf[end + 4..].to_vec();
+    if !read_until(stream, &mut body, deadline, |b| b.len() >= length, length) {
+        return Err(error(408, "request too slow or incomplete"));
+    }
+    body.truncate(length);
+    Ok(Request {
+        method,
+        path,
+        headers,
+        body,
+    })
+}
+
+/// Send one JSON answer and close the connection.
+fn respond(stream: &mut TcpStream, (status, value): Answer) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        _ => "Service Unavailable",
+    };
+    let body = value.to_string();
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(body.as_bytes()));
+    let _ = stream.flush();
+}
+
+/// Answer one connection: read the request, check the token, decide, reply.
+fn serve_connection(mut stream: TcpStream, rules: &core::Rules, token: Option<&str>) {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let answer = match read_request(&mut stream) {
+        Err(answer) => answer,
+        Ok(req) => {
+            let given = req
+                .headers
+                .iter()
+                .find(|(k, _)| k == "authorization")
+                .map(|(_, v)| v.as_str());
+            let allowed = match token {
+                None => true,
+                Some(t) => given
+                    .and_then(|g| g.strip_prefix("Bearer "))
+                    .is_some_and(|g| same_secret(g.as_bytes(), t.as_bytes())),
+            };
+            if allowed {
+                handle(rules, &req.method, &req.path, &req.body)
+            } else {
+                error(401, "missing or wrong token")
+            }
+        }
+    };
+    respond(&mut stream, answer);
+}
+
+/// Counts open connections; lowers the count again when the connection's thread ends, even after a crash.
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Serve requests forever on `listener`. Each connection runs on its own thread with time limits.
+pub fn serve(listener: TcpListener, rules: core::Rules, token: Option<String>) {
+    let rules = Arc::new(rules);
+    let token: Arc<Option<String>> = Arc::new(token);
+    let open = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            open.fetch_sub(1, Ordering::SeqCst);
+            let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+            respond(&mut stream, error(503, "busy, try again"));
+            continue;
+        }
+        let slot = Slot(open.clone());
+        let (rules, token) = (rules.clone(), token.clone());
+        std::thread::spawn(move || {
+            let _slot = slot;
+            serve_connection(stream, &rules, token.as_deref());
+        });
     }
 }

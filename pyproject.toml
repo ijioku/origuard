@@ -15,6 +15,8 @@ description = "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent to
 readme = "README.md"
 # Source-available licence: free for noncommercial use, businesses need a commercial licence
 license = { text = "PolyForm-Noncommercial-1.0.0" }
+# Files shipped inside every wheel: OriGuard's licence and the notices for the open-source Rust pieces compiled in
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
 # Explicitly mark as proprietary in package metadata
 classifiers = ["License :: Other/Proprietary License"]
 # Minimum Python version required (no extra Python packages; the Rust engine ships inside the install)

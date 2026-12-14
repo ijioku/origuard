@@ -23,19 +23,24 @@ function pack(folder) {
   });
 }
 
+// OriGuard's licence and the notices for the open-source Rust pieces compiled into the engine go in every package
+function copyLegal(folder) {
+  for (const f of ["LICENSE", "THIRD-PARTY-NOTICES.md"]) fs.copyFileSync(path.join(root, f), path.join(folder, f));
+}
+
 const which = process.argv[2];
 if (which === "main") {
   // a clean copy, so a locally built origuard.node is never shipped in the main package
   const folder = path.join(__dirname, "npm", "main");
   fs.rmSync(folder, { recursive: true, force: true });
   fs.mkdirSync(folder, { recursive: true });
-  const pkg = { ...main, files: ["index.js", "index.d.ts", "platforms.js"] };
+  const pkg = { ...main, files: ["index.js", "index.d.ts", "platforms.js", "LICENSE", "THIRD-PARTY-NOTICES.md"] };
   delete pkg.private;
   delete pkg.scripts;
   pkg.optionalDependencies = Object.fromEntries(Object.keys(PLATFORMS).map((p) => [`origuard-${p}`, main.version]));
   fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
   for (const f of ["index.js", "index.d.ts", "platforms.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(folder, f));
-  fs.copyFileSync(path.join(root, "LICENSE"), path.join(folder, "LICENSE"));
+  copyLegal(folder);
   pack(folder);
 } else if (PLATFORMS[which]) {
   const info = PLATFORMS[which];
@@ -49,14 +54,14 @@ if (which === "main") {
     description: `The OriGuard rule engine for ${which}. Installed automatically by the "origuard" package.`,
     license: main.license,
     main: "origuard.node",
-    files: ["origuard.node", "LICENSE"],
+    files: ["origuard.node", "LICENSE", "THIRD-PARTY-NOTICES.md"],
     os: [info.os],
     cpu: [info.cpu],
     ...(info.libc ? { libc: [info.libc] } : {}),
   };
   fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
   fs.copyFileSync(built, path.join(folder, "origuard.node"));
-  fs.copyFileSync(path.join(root, "LICENSE"), path.join(folder, "LICENSE"));
+  copyLegal(folder);
   pack(folder);
 } else {
   console.error(`usage: node pack.js main | ${Object.keys(PLATFORMS).join(" | ")}`);

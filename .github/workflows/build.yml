@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Third-party notices are up to date
+        if: runner.os == 'Linux'
+        run: python scripts/third_party_notices.py --check
       - name: Rust engine and gatekeeper tests
         run: cargo test -p origuard-core -p origuard-gatekeeper
       - name: Build the gatekeeper program
@@ -38,6 +41,8 @@ jobs:
           path: |
             target/release/origuard-gatekeeper
             target/release/origuard-gatekeeper.exe
+            LICENSE
+            THIRD-PARTY-NOTICES.md
           if-no-files-found: error
       - name: Build the Python package with the Rust engine
         run: |
