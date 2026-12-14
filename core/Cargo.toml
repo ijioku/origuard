@@ -3,8 +3,8 @@ name = "origuard-core"
 version = "0.5.0"
 edition = "2021"
 description = "The OriGuard rule engine: reads Orizen (.zen) rules and decides allow, ask or block."
-# Free for noncommercial use; businesses need a commercial licence (see LICENSE)
-license = "PolyForm-Noncommercial-1.0.0"
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
 # not published to crates.io yet
 publish = false
 # No third-party crates: the engine stays small and easy to audit

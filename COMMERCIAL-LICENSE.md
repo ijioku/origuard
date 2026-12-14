@@ -1,26 +1,31 @@
-# Commercial license for OriGuard™ and Orizen™
+# Licensing for OriGuard™ and Orizen™
 
-OriGuard™ and Orizen™ are **source-available**, not open source.
+OriGuard™ and Orizen™ are **source-available**: the code is public, under the [Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2)](LICENSE).
 
-## Free use
+## Free use (the core)
 
-Under the [PolyForm Noncommercial License 1.0.0](LICENSE) you may use, change and share OriGuard™ and Orizen™ for free for:
+Under FSL-1.1-ALv2 you may use, change and share the core for free for any purpose except a Competing Use. That includes:
 
-- personal projects, hobbies, learning and research
-- charities, schools, public research bodies and government institutions
+- personal projects, learning and research
+- a company's own internal use, including in production
+- building things for a client who uses OriGuard™ under these terms
 
-## Paid use
+A **Competing Use** means offering OriGuard™ to others in a commercial product or service that replaces it or has substantially similar functionality, for example selling a hosted AI-guardrail service built on it. That needs a commercial licence.
 
-Any use by or for a business needs a commercial license. That includes startups, agencies, freelancers building for clients, internal company tools, and products or hosted services that include OriGuard™ or Orizen™.
+Each version also becomes available under the Apache License 2.0 two years after its release.
 
-The commercial license includes:
+## Paid features
 
-- the right to use OriGuard™ and Orizen™ in commercial products and services
-- a free 30-day evaluation for companies before they buy
-- optional support, setup help and custom rule packs
+Paid features (such as the MCP gatekeeper, model-based checks, the tamper-proof audit log, dashboards and industry rule packs) are not part of the FSL core. They are licensed separately under the OriGuard™ Commercial Licence and switch on with a signed licence key. The core works fully without a key.
 
-## How to get one
+Some content is blocked in every version, with no key and no setting: sexual content involving minors, sexual images of real people without consent, and instructions for weapons that can kill many people.
+
+## How to get a commercial licence
 
 Contact the copyright holder through GitHub: https://github.com/ijioku
+
+## Trademarks
+
+Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem. Neither licence gives a right to use these names or logos, except to say where the software came from.
 
 Copyright (c) 2026 Amarachukwu Chikwekwem.

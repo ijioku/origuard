@@ -131,4 +131,4 @@ cargo test -p origuard-core -p origuard-gatekeeper
 - Guards actions, not advice: it cannot make the AI's answers correct.
 - Not yet tested with other people's agents or attacked by outside testers.
 
-Copyright (c) 2026 Amarachukwu Chikwekwem. Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, learning and research use. Businesses need a [commercial license](COMMERCIAL-LICENSE.md). The downloads also include open-source Rust pieces under their own licences, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem.
+Copyright (c) 2026 Amarachukwu Chikwekwem. Source-available under the [Functional Source License 1.1 (FSL-1.1-ALv2)](LICENSE): free for any use except offering a competing product or service, and each version becomes Apache 2.0 after two years. Paid features and competing uses need a [commercial licence](COMMERCIAL-LICENSE.md). The downloads also include open-source Rust pieces under their own licences, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem.
