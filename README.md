@@ -22,6 +22,8 @@ never_do: send_email more than 20 per hour = block   # rate limit: per second, m
 protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
 protect: personal_data         # emails, phone numbers and card numbers are hidden: guard.redact(text)
 protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
+format: json                   # check_text fails unless the reply is valid JSON
+format: headings Summary, Answer   # ...or unless each heading starts a line, in this order
 ```
 
 `where` works with `>`, `>=`, `<`, `<=`, `==`, `!=`, `matches` (wildcards like `*.env`) and `contains`.
@@ -41,6 +43,9 @@ not every possible one.
 A rate limit counts each time the tool runs (with a pattern, all matching tools count together). Once the count in the window
 reaches the number, the next call gets the limit's policy (`ask` or `block`). The gatekeeper counts each `/check` it doesn't block.
 Rate limits need the Rust engine.
+`format:` rules check the shape of a reply in `check_text`: `json` (the whole reply is one JSON object or list) or
+`headings` followed by names (each starts a line with a ":" after it, in order; markdown marks like `##` and `**` are fine).
+They never apply to tool arguments. `format:` needs the Rust engine.
 A tool's own rule beats a pattern rule (`never_do: delete_temp = allow` next to `delete_* = block`); among patterns, the strictest wins.
 With `default = allow`, a tool that has no rule but has a risky verb in its name (delete, pay, send, run, install and others) still asks first.
 Give it its own rule (`never_do: run_tests = allow`) to let it run.

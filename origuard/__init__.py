@@ -55,6 +55,8 @@ class Rules:
         self.limits = []
         # protect: injection; needs the Rust engine
         self.check_injection = False
+        # format: rules, as written (e.g. "json"); needs the Rust engine
+        self.formats = []
 
 
 # Make a tool name easy to compare: lowercase, spaces to underscores
@@ -194,7 +196,7 @@ def find_word(text, words):
 
 
 # Names of the lock keywords: Python enforces these, the AI cannot skip them
-LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|protect:|default\b)")
+LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|protect:|format:|default\b)")
 # Guide lines: sent to the AI as advice, followed on a best-effort basis
 GUIDE_LINE = re.compile(r"^(do:|instead:|save\b|search\b|memory:)")
 
@@ -497,8 +499,8 @@ def parse_rules(text, source="<rules>"):
             # a good one is saved
             else:
                 rules.when.append(rule)
-        # protect: rules need the Rust engine; without it, fail closed rather than silently skip them
-        elif line.startswith("protect:"):
+        # protect: and format: rules need the Rust engine; without it, fail closed rather than silently skip them
+        elif line.startswith("protect:") or line.startswith("format:"):
             errors.append(f"{source} line {number}: {line.split(':')[0]}: needs the Rust engine (install a prebuilt origuard wheel, "
                           "or unset ORIGUARD_PURE_PYTHON)")
         # what to do with tools that have no rule: default = ask
@@ -747,7 +749,7 @@ if _native is not None:
     def parse_rules(text, source="<rules>"):
         # Rust lists every mistake; turn them into the usual ZenError
         try:
-            tools, conditions, default, never_say, when, hide, limits, injection = _native.parse_rules(str(text), str(source))
+            tools, conditions, default, never_say, when, hide, limits, injection, formats = _native.parse_rules(str(text), str(source))
         except ValueError as e:
             raise ZenError(str(e)) from None
         # fill a normal Rules object so apps that read guard.rules see no change
@@ -758,6 +760,7 @@ if _native is not None:
         rules.hide = [tuple(h) for h in hide]
         rules.limits = [tuple(x) for x in limits]
         rules.check_injection = injection
+        rules.formats = list(formats)
         return rules
 
     # Same cleanup as above, done in Rust

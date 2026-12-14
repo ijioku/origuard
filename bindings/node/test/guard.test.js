@@ -161,3 +161,9 @@ test("rate limits inside never_do", async () => {
   assert.equal(await g.call("send_email", () => "SENT", {}), "SENT");
   assert.match(await g.call("send_email", () => "SENT", {}), /BLOCKED/);
 });
+
+test("format: headings", () => {
+  const g = new Guard({ text: "format: headings Summary, Answer" });
+  assert.deepEqual(g.checkText("Summary: x\nAnswer: y"), [true, ""]);
+  assert.deepEqual(g.checkText("Answer: y"), [false, "format: headings"]);
+});

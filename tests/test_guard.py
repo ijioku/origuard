@@ -472,3 +472,11 @@ class CheckCommandTests(unittest.TestCase):
         code, out = self.run_check("never_do: x = allow\ntest: x => block")
         self.assertEqual(code, 1)
         self.assertIn("FAILED line 2", out)
+
+
+@unittest.skipUnless(origuard.ENGINE == "rust", "format: needs the Rust engine")
+class FormatTests(unittest.TestCase):
+    def test_json_reply(self):
+        g = Guard(text="format: json")
+        self.assertEqual(g.check_text('{"ok": true}'), (True, ""))
+        self.assertEqual(g.check_text("Sure! here it is"), (False, "format: json"))

@@ -10,6 +10,8 @@
 //! The rules here behave exactly like OriGuard's original Python engine.
 
 pub mod checks;
+pub mod format;
+pub use format::Format;
 pub mod injection;
 pub use checks::{run_tests, TestResult};
 pub mod limits;
@@ -69,6 +71,8 @@ pub struct Rules {
     pub when: Vec<WhenRule>,
     /// `protect:` data kinds to hide, and whether finding one blocks the text (true) or only hides it
     pub hide: Vec<(Kind, bool)>,
+    /// `format:` rules every reply must follow
+    pub formats: Vec<Format>,
     /// rate limits: "never_do: send_email more than 20 per hour = block"
     pub limits: Vec<Limit>,
     /// `protect: injection`: look for prompt-injection tricks in text the AI is about to read
@@ -104,6 +108,7 @@ impl Default for Rules {
             hide: Vec::new(),
             check_injection: false,
             limits: Vec::new(),
+            formats: Vec::new(),
             prepared: Prepared::default(),
         }
     }
@@ -461,6 +466,7 @@ fn is_lock_line(line: &str) -> bool {
         || starts_with_word(line, "never_say")
         || line.starts_with("when:")
         || line.starts_with("protect:")
+        || line.starts_with("format:")
         || starts_with_word(line, "default")
 }
 
@@ -1090,6 +1096,11 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     )),
                 }
             }
+        } else if let Some(body) = line.strip_prefix("format:") {
+            match Format::parse(body) {
+                Ok(f) => rules.formats.push(f),
+                Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
+            }
         } else if line.starts_with("default") {
             let value = line.split_once('=').map_or("", |(_, v)| v);
             match Policy::parse(&strip(value).to_lowercase()) {
@@ -1254,7 +1265,7 @@ impl Rules {
         // a banned phrase (or a `protect: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
         if args
             .iter()
-            .any(|(_, v)| self.check_text(v.as_ref()).is_some())
+            .any(|(_, v)| self.check_said(v.as_ref()).is_some())
         {
             return Policy::Block;
         }
@@ -1274,6 +1285,18 @@ impl Rules {
     /// Check a reply for banned phrases, then for `protect: ... = block` data.
     /// Returns the first banned phrase (in rule order), or "protect: secret" and the like, or None if the text is fine.
     pub fn check_text(&self, text: &str) -> Option<&str> {
+        if let Some(found) = self.check_said(text) {
+            return Some(found);
+        }
+        // the reply's shape: format: json, format: headings ...
+        self.formats
+            .iter()
+            .find(|f| !f.allows(text))
+            .map(Format::name)
+    }
+
+    /// Banned phrases and `protect: ... = block` data: what the AI must never say, in a reply or a tool argument.
+    fn check_said(&self, text: &str) -> Option<&str> {
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
         }
