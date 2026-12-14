@@ -9,6 +9,9 @@
 //! (Python, TypeScript, a gatekeeper server) wraps it and does that part.
 //! The rules here behave exactly like OriGuard's original Python engine.
 
+pub mod sensitive;
+pub use sensitive::{find_sensitive, Finding, Kind};
+
 /// What happens when the AI wants to use a tool, from weakest to strictest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Policy {
@@ -58,6 +61,8 @@ pub struct Rules {
     pub never_say: Vec<String>,
     /// reminder rules
     pub when: Vec<WhenRule>,
+    /// `hide:` rules: kinds of sensitive data to hide, and whether finding one blocks the text (true) or only hides it
+    pub hide: Vec<(Kind, bool)>,
     /// banned phrases in ready-to-match forms, built once by `prepare` (parse_rules calls it)
     #[doc(hidden)]
     pub prepared: Prepared,
@@ -86,6 +91,7 @@ impl Default for Rules {
             default: Policy::Ask,
             never_say: Vec::new(),
             when: Vec::new(),
+            hide: Vec::new(),
             prepared: Prepared::default(),
         }
     }
@@ -442,6 +448,7 @@ fn is_lock_line(line: &str) -> bool {
     starts_with_word(line, "never_do")
         || starts_with_word(line, "never_say")
         || line.starts_with("when:")
+        || line.starts_with("hide:")
         || starts_with_word(line, "default")
 }
 
@@ -993,6 +1000,41 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 Ok(rule) => rules.when.push(rule),
                 Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
             }
+        } else if let Some(body) = line.strip_prefix("hide:") {
+            // "hide: secrets, emails = block"; without "= ..." the data is hidden (redacted)
+            let (list, action) = body.split_once('=').unwrap_or((body, "redact"));
+            let block = match strip(action).to_lowercase().as_str() {
+                "redact" | "hide" => false,
+                "block" => true,
+                other => {
+                    errors.push(format!(
+                        "{source} line {number}: hide: takes redact or block, not '{other}'"
+                    ));
+                    continue;
+                }
+            };
+            let mut any = false;
+            for word in list.split(',').map(clean_name).filter(|w| !w.is_empty()) {
+                any = true;
+                match Kind::parse_list(&word) {
+                    Some(kinds) => {
+                        for kind in kinds {
+                            match rules.hide.iter_mut().find(|(k, _)| *k == kind) {
+                                Some((_, old)) => *old |= block,
+                                None => rules.hide.push((kind, block)),
+                            }
+                        }
+                    }
+                    None => errors.push(format!(
+                        "{source} line {number}: hide: doesn't know '{word}' (use secrets, emails, phones, cards or personal_data)"
+                    )),
+                }
+            }
+            if !any {
+                errors.push(format!(
+                    "{source} line {number}: hide: lists nothing to hide"
+                ));
+            }
         } else if line.starts_with("default") {
             let value = line.split_once('=').map_or("", |(_, v)| v);
             match Policy::parse(&strip(value).to_lowercase()) {
@@ -1166,8 +1208,37 @@ impl Rules {
         policy
     }
 
-    /// Check a reply for banned phrases. Returns the first banned phrase (in rule order) found, or None if the text is fine.
+    /// Check a reply for banned phrases, then for `hide: ... = block` data.
+    /// Returns the first banned phrase (in rule order), or "hide: secret" and the like, or None if the text is fine.
     pub fn check_text(&self, text: &str) -> Option<&str> {
+        if let Some(phrase) = self.check_phrases(text) {
+            return Some(phrase);
+        }
+        let blocking: Vec<Kind> = self
+            .hide
+            .iter()
+            .filter(|(_, b)| *b)
+            .map(|(k, _)| *k)
+            .collect();
+        find_sensitive(text, &blocking)
+            .first()
+            .map(|f| match f.kind {
+                Kind::Secret => "hide: secret",
+                Kind::Card => "hide: card",
+                Kind::Email => "hide: email",
+                Kind::Phone => "hide: phone",
+            })
+    }
+
+    /// Hide every `hide:` kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
+    pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
+        let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
+        let (out, found) = sensitive::redact(text, &kinds);
+        (out, found.into_iter().map(Kind::as_str).collect())
+    }
+
+    /// The banned-phrase part of check_text.
+    fn check_phrases(&self, text: &str) -> Option<&str> {
         if self.prepared.count != self.never_say.len() {
             return self.check_text_slow(text);
         }

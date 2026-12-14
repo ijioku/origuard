@@ -8,6 +8,7 @@
 //!   GET  /health                                  -> {"ok": true}
 //!   POST /check     {"tool": "send_money", "args": {"amount": 9000}} -> {"tool": "send_money", "policy": "block"}
 //!   POST /text      {"text": "you are useless"}  -> {"ok": false, "phrase": "you are useless"}
+//!   POST /redact    {"text": "mail jo@x.com"}     -> {"text": "mail [hidden email]", "hidden": ["email"]}
 //!   POST /reminders {"text": "I didn't eat"}      -> {"reminders": ["Please eat."]}
 //! Any error answer (4xx/5xx), or no answer, must be treated as "block" by the app.
 //! Every connection runs on its own thread with time limits, so one slow client can't hold up the others.
@@ -49,12 +50,14 @@ pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Ans
     let path = path.split('?').next().unwrap_or("");
     match (method, path) {
         ("GET", "/health") => return (200, json!({ "ok": true })),
-        ("POST", "/check" | "/text" | "/reminders") => {}
-        (_, "/health" | "/check" | "/text" | "/reminders") => return error(405, "wrong method"),
+        ("POST", "/check" | "/text" | "/redact" | "/reminders") => {}
+        (_, "/health" | "/check" | "/text" | "/redact" | "/reminders") => {
+            return error(405, "wrong method")
+        }
         _ => {
             return error(
                 404,
-                "unknown address (use /check, /text, /reminders or /health)",
+                "unknown address (use /check, /text, /redact, /reminders or /health)",
             )
         }
     }
@@ -84,6 +87,13 @@ pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Ans
                 json!({ "tool": core::clean_name(tool), "policy": policy.as_str() }),
             )
         }
+        "/redact" => match text_field(&body, "text") {
+            Some(text) => {
+                let (out, hidden) = rules.redact(text);
+                (200, json!({ "text": out, "hidden": hidden }))
+            }
+            None => error(400, "\"text\" (text) is required"),
+        },
         "/text" => match text_field(&body, "text") {
             Some(text) => match rules.check_text(text) {
                 Some(phrase) => (200, json!({ "ok": false, "phrase": phrase })),

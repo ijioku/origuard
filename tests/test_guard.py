@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # the pieces being tested (now also classify for 3 layers and find_word for blocked words)
 from origuard import Guard, ZenError, parse_rules, classify, find_word
+import origuard
 
 # A small rule file used by most tests
 RULES = """
@@ -394,3 +395,18 @@ class PatternAndRiskyTests(unittest.TestCase):
         g = Guard(text="default = allow", on_ask=lambda tool, details: asked.append(tool) or False)
         self.assertIn("[DENIED]", g.call("sendEmail", lambda **k: "SENT", to="a"))
         self.assertEqual(asked, ["sendemail"])
+
+
+@unittest.skipUnless(origuard.ENGINE == "rust", "hide: needs the Rust engine")
+class HideTests(unittest.TestCase):
+    def test_redact_and_block(self):
+        g = Guard(text="hide: secrets = block\nhide: personal_data")
+        text, hidden = g.redact("mail jo@x.com or call +234 803 123 4567")
+        self.assertEqual(text, "mail [hidden email] or call [hidden phone]")
+        self.assertEqual(hidden, ["email", "phone"])
+        self.assertEqual(g.check_text("password: hunter22"), (False, "hide: secret"))
+        self.assertEqual(g.check_text("jo@x.com"), (True, ""))
+
+    def test_unknown_kind_is_a_mistake(self):
+        with self.assertRaises(ZenError):
+            parse_rules("hide: passports")
