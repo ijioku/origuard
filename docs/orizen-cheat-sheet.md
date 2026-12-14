@@ -5,7 +5,7 @@ Orizen rules live in `.zen` files. One rule per line. `#` starts a comment.
 Every line belongs to one of **3 layers**:
 - **LOCK** (guaranteed — Python enforces before or after the AI): `never_do:`, `never_say:`, `when:`, `default =`
 - **SETTING** (read by Python): `define:` with a name Python knows (models, speed, `name`, `user`)
-- **GUIDE** (AI best effort): `do:` and `define:` with any other name
+- **GUIDE** (AI best effort): `do:`, `instead:` and `define:` with any other name
 
 | Keyword | Layer | Example | What it does | Locked by code? |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@ Every line belongs to one of **3 layers**:
 | `default =` | **LOCK** | `default = ask` | OriGuard: what happens to tools with no rule. Default is `ask`. | **Yes** |
 | `define:` | **SETTING** or **GUIDE** | `define: main_model = qwen2.5:3b` / `define: name = Sage` | Sets a value. Models, speed, `name` and `user` are locked to `.zen` files; others guide the AI. | Known settings yes; rest no |
 | `do:` | **GUIDE** | `do: track food, water, sleep, mood` | An instruction the AI is asked to follow. | **No, guidance only** |
+| `instead:` | **GUIDE** | `instead: skip a part = write it in one line` | "Don't do X, do Y instead" advice for the AI. Never a lock. | **No, guidance only** |
 
 ## Policies for `never_do:`
 

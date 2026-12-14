@@ -357,3 +357,16 @@ class SafetyFixTests(unittest.TestCase):
         for bad in ["you are usel\u0435ss", "\uff59\uff4f\uff55 \uff41\uff52\uff45 \uff55\uff53\uff45\uff4c\uff45\uff53\uff53", "y\u03bfu are useless"]:
             self.assertEqual(g.check_text(bad), (False, "you are useless"), bad)
         self.assertEqual(find_word("\u043aill", ["kill"]), "kill")
+
+
+# instead: is advice for the AI ("don't do X, do Y"), never a lock, so it can't break the guard
+class InsteadTests(unittest.TestCase):
+    def test_instead_is_a_guide(self):
+        text = "instead: skip a part = write it in one line instead\nnever_do: send_money = block"
+        self.assertEqual(parse_rules(text).tools, {"send_money": "block"})
+        self.assertEqual(classify(text), {"locks": 1, "settings": 0, "guides": 1})
+
+    def test_never_do_with_advice_points_to_instead(self):
+        with self.assertRaises(ZenError) as e:
+            parse_rules("never_do: skip a part = write it in one line")
+        self.assertIn("instead:", str(e.exception))

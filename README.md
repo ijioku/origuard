@@ -25,7 +25,9 @@ Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters
 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
 A typo such as `nevr_do:` stops startup and names the line.
-`define:` and `do:` lines are allowed in the same file and are ignored by the guard.
+`define:`, `do:` and `instead:` lines are allowed in the same file and are ignored by the guard: they are advice for the AI.
+Use `instead:` for "don't do X, do Y" advice, e.g. `instead: skip a part = write it in one line`. `never_do:` only takes allow, ask or block,
+so advice can never be mistaken for a lock (a `never_do:` line with anything else stops startup).
 `#` starts a comment, on its own line or after a rule. A `#` inside "quotes", inside a word (`a#b`) or right after the keyword (`never_say: #tag`) stays part of the rule.
 
 ## Install

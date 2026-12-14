@@ -428,6 +428,7 @@ fn is_lock_line(line: &str) -> bool {
 
 fn is_guide_line(line: &str) -> bool {
     line.starts_with("do:")
+        || line.starts_with("instead:")
         || starts_with_word(line, "save")
         || starts_with_word(line, "search")
         || line.starts_with("memory:")
@@ -937,7 +938,10 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 Policy::Block
             } else {
                 Policy::parse(&policy).unwrap_or_else(|| {
-                    errors.push(format!("{source} line {number}: unknown policy '{policy}' (use allow, ask or block)"));
+                    errors.push(format!(
+                        "{source} line {number}: unknown policy '{policy}' (use allow, ask or block; \
+                         for advice like 'do this instead', write instead: {tool} = {policy})"
+                    ));
                     Policy::Block
                 })
             };
@@ -980,6 +984,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
             }
         } else if line.starts_with("define:")
             || line.starts_with("do:")
+            || line.starts_with("instead:")
             || starts_with_word(line, "save")
             || starts_with_word(line, "search")
             || line.starts_with("memory:")

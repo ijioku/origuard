@@ -190,7 +190,7 @@ def find_word(text, words):
 # Names of the lock keywords: Python enforces these, the AI cannot skip them
 LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|default\b)")
 # Guide lines: sent to the AI as advice, followed on a best-effort basis
-GUIDE_LINE = re.compile(r"^(do:|save\b|search\b|memory:)")
+GUIDE_LINE = re.compile(r"^(do:|instead:|save\b|search\b|memory:)")
 
 
 # Count the 3 layers in Orizen text: locks (Python enforces), settings (define: names the app uses), guides (AI best effort)
@@ -389,7 +389,8 @@ def parse_rules(text, source="<rules>"):
                 policy = "block"
             # an unknown policy is a mistake; block the tool to stay safe
             if policy not in POLICIES:
-                errors.append(f"{source} line {number}: unknown policy '{policy}' (use allow, ask or block)")
+                errors.append(f"{source} line {number}: unknown policy '{policy}' (use allow, ask or block; "
+                              f"for advice like 'do this instead', write instead: {tool} = {policy})")
                 policy = "block"
             # save conditional rule or unconditional tool rule (stricter always wins)
             if where_cond is not None:
@@ -423,8 +424,8 @@ def parse_rules(text, source="<rules>"):
             # anything else is a mistake; keep the safe default
             else:
                 errors.append(f"{source} line {number}: default must be allow, ask or block")
-        # define:, do:, save, search and memory: are Orizen personality lines; the guard ignores them
-        elif re.match(r"^(define:|do:|save\b|search\b|memory:)", line):
+        # define:, do:, instead:, save, search and memory: are Orizen personality lines; the guard ignores them
+        elif re.match(r"^(define:|do:|instead:|save\b|search\b|memory:)", line):
             continue
         # any other "word:" line is probably a typo like "nevr_do:"
         elif re.match(r"^[a-z_]+:", line):
