@@ -56,6 +56,9 @@ def results(texts):
         out.append([t, origuard.clean_name(t), origuard.clean_text(t), origuard.squash(t),
                     origuard.find_word(t, WORDS), list(g.check_text(t)), g.reminders(t), g.policy_for(t),
                     origuard.classify(t)])
+    # banned phrases inside tool arguments block the call
+    for t in texts:
+        out.append(["args", t, g.policy_for("send_email", {"body": t}), g.policy_for("read_calendar", {"q": t, "n": 1})])
     # argument-level where rules on real tool calls
     w = origuard.Guard(text=RULE_TEXTS[3])
     for t in texts:

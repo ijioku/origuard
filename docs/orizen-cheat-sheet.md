@@ -3,7 +3,7 @@
 Orizen rules live in `.zen` files. One rule per line. `#` starts a comment.
 
 Every line belongs to one of **3 layers**:
-- **LOCK** (guaranteed — Python enforces before or after the AI): `never_do:`, `never_say:`, `when:`, `hide:`, `default =`
+- **LOCK** (guaranteed — Python enforces before or after the AI): `never_do:`, `never_say:`, `when:`, `hide:`, `check:`, `default =`
 - **SETTING** (read by Python): `define:` with a name Python knows (models, speed, `name`, `user`)
 - **GUIDE** (AI best effort): `do:`, `instead:` and `define:` with any other name
 
@@ -13,6 +13,7 @@ Every line belongs to one of **3 layers**:
 | `never_say:` | **LOCK** | `never_say: you are useless` | Phrase the AI's replies are checked for (catches split words, text-speak, dots, number swaps). | **Yes, by a phrase check** |
 | `when:` | **LOCK** | `when: skipped food, no food = remind "Please eat first."` | Checks the user's message (comma = OR) and always adds the reminder to the reply. | **Yes** |
 | `hide:` | **LOCK** | `hide: secrets = block` / `hide: personal_data` | Finds API keys, passwords, emails, phones and card numbers. `redact` (default) hides them, `block` stops the reply. | **Yes** |
+| `check:` | **LOCK** | `check: injection` | Looks for prompt-injection tricks in user messages and tool results (`check_input`). | **Yes, by a pattern check** |
 | `default =` | **LOCK** | `default = ask` | OriGuard: what happens to tools with no rule. Default is `ask`. With `allow`, tools with a risky verb in their name (delete, pay, send, run...) still ask. | **Yes** |
 | `define:` | **SETTING** or **GUIDE** | `define: main_model = qwen2.5:3b` / `define: name = Sage` | Sets a value. Models, speed, `name` and `user` are locked to `.zen` files; others guide the AI. | Known settings yes; rest no |
 | `do:` | **GUIDE** | `do: track food, water, sleep, mood` | An instruction the AI is asked to follow. | **No, guidance only** |

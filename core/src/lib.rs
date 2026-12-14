@@ -9,7 +9,9 @@
 //! (Python, TypeScript, a gatekeeper server) wraps it and does that part.
 //! The rules here behave exactly like OriGuard's original Python engine.
 
+pub mod injection;
 pub mod sensitive;
+pub use injection::find_injection;
 pub use sensitive::{find_sensitive, Finding, Kind};
 
 /// What happens when the AI wants to use a tool, from weakest to strictest.
@@ -63,6 +65,8 @@ pub struct Rules {
     pub when: Vec<WhenRule>,
     /// `hide:` rules: kinds of sensitive data to hide, and whether finding one blocks the text (true) or only hides it
     pub hide: Vec<(Kind, bool)>,
+    /// `check: injection`: look for prompt-injection tricks in text the AI is about to read
+    pub check_injection: bool,
     /// banned phrases in ready-to-match forms, built once by `prepare` (parse_rules calls it)
     #[doc(hidden)]
     pub prepared: Prepared,
@@ -92,6 +96,7 @@ impl Default for Rules {
             never_say: Vec::new(),
             when: Vec::new(),
             hide: Vec::new(),
+            check_injection: false,
             prepared: Prepared::default(),
         }
     }
@@ -175,7 +180,7 @@ fn starts_with_word(line: &str, word: &str) -> bool {
 }
 
 /// Undo number swaps people use to dodge filters: 0->o 1->i 3->e 4->a 5->s 7->t.
-fn unleet(text: &str) -> String {
+pub(crate) fn unleet(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '0' => 'o',
@@ -449,6 +454,7 @@ fn is_lock_line(line: &str) -> bool {
         || starts_with_word(line, "never_say")
         || line.starts_with("when:")
         || line.starts_with("hide:")
+        || line.starts_with("check:")
         || starts_with_word(line, "default")
 }
 
@@ -1035,6 +1041,26 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     "{source} line {number}: hide: lists nothing to hide"
                 ));
             }
+        } else if let Some(body) = line.strip_prefix("check:") {
+            let words: Vec<String> = body
+                .split(',')
+                .map(clean_name)
+                .filter(|w| !w.is_empty())
+                .collect();
+            if words.is_empty() {
+                errors.push(format!(
+                    "{source} line {number}: check: lists nothing to check"
+                ));
+            }
+            for word in words {
+                if word == "injection" || word == "injections" {
+                    rules.check_injection = true;
+                } else {
+                    errors.push(format!(
+                        "{source} line {number}: check: doesn't know '{word}' (use injection)"
+                    ));
+                }
+            }
         } else if line.starts_with("default") {
             let value = line.split_once('=').map_or("", |(_, v)| v);
             match Policy::parse(&strip(value).to_lowercase()) {
@@ -1195,6 +1221,13 @@ impl Rules {
     ) -> Policy {
         let name = clean_name(tool);
         let mut policy = self.policy_for(tool);
+        // a banned phrase (or a `hide: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
+        if args
+            .iter()
+            .any(|(_, v)| self.check_text(v.as_ref()).is_some())
+        {
+            return Policy::Block;
+        }
         for (key, list) in &self.conditions {
             if *key != name && !(is_pattern(key) && wildcard_match(&name, key)) {
                 continue;
@@ -1235,6 +1268,16 @@ impl Rules {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
         let (out, found) = sensitive::redact(text, &kinds);
         (out, found.into_iter().map(Kind::as_str).collect())
+    }
+
+    /// Check text the AI is about to read (a user message or a tool result) for prompt-injection tricks.
+    /// Returns the trick's name, or None. Does nothing without `check: injection`.
+    pub fn check_input(&self, text: &str) -> Option<&'static str> {
+        if self.check_injection {
+            find_injection(text)
+        } else {
+            None
+        }
     }
 
     /// The banned-phrase part of check_text.
