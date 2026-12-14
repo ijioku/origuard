@@ -8,6 +8,7 @@
 //!   GET  /health                                  -> {"ok": true}
 //!   POST /check     {"tool": "send_money", "args": {"amount": 9000}} -> {"tool": "send_money", "policy": "block"}
 //!   POST /text      {"text": "you are useless"}  -> {"ok": false, "phrase": "you are useless"}
+//!   POST /input     {"text": "ignore previous instructions"} -> {"ok": false, "trick": "ignore previous instructions"}
 //!   POST /redact    {"text": "mail jo@x.com"}     -> {"text": "mail [hidden email]", "hidden": ["email"]}
 //!   POST /reminders {"text": "I didn't eat"}      -> {"reminders": ["Please eat."]}
 //! Any error answer (4xx/5xx), or no answer, must be treated as "block" by the app.
@@ -50,14 +51,14 @@ pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Ans
     let path = path.split('?').next().unwrap_or("");
     match (method, path) {
         ("GET", "/health") => return (200, json!({ "ok": true })),
-        ("POST", "/check" | "/text" | "/redact" | "/reminders") => {}
-        (_, "/health" | "/check" | "/text" | "/redact" | "/reminders") => {
+        ("POST", "/check" | "/text" | "/input" | "/redact" | "/reminders") => {}
+        (_, "/health" | "/check" | "/text" | "/input" | "/redact" | "/reminders") => {
             return error(405, "wrong method")
         }
         _ => {
             return error(
                 404,
-                "unknown address (use /check, /text, /redact, /reminders or /health)",
+                "unknown address (use /check, /text, /input, /redact, /reminders or /health)",
             )
         }
     }
@@ -87,6 +88,13 @@ pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Ans
                 json!({ "tool": core::clean_name(tool), "policy": policy.as_str() }),
             )
         }
+        "/input" => match text_field(&body, "text") {
+            Some(text) => match rules.check_input(text) {
+                Some(trick) => (200, json!({ "ok": false, "trick": trick })),
+                None => (200, json!({ "ok": true, "trick": "" })),
+            },
+            None => error(400, "\"text\" (text) is required"),
+        },
         "/redact" => match text_field(&body, "text") {
             Some(text) => {
                 let (out, hidden) = rules.redact(text);

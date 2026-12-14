@@ -1,6 +1,6 @@
 [package]
 name = "origuard-node"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 # Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
 license = "FSL-1.1-ALv2"

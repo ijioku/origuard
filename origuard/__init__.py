@@ -190,7 +190,7 @@ def find_word(text, words):
 
 
 # Names of the lock keywords: Python enforces these, the AI cannot skip them
-LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|hide:|default\b)")
+LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|hide:|check:|default\b)")
 # Guide lines: sent to the AI as advice, followed on a best-effort basis
 GUIDE_LINE = re.compile(r"^(do:|instead:|save\b|search\b|memory:)")
 
@@ -373,6 +373,24 @@ def _conditions_for(rules, name):
             yield from conds
 
 
+# The first banned phrase in the text (pure Python), or "" if none
+def _check_phrases(rules, text):
+    # clean the text the same way the phrases were cleaned
+    cleaned = f" {clean_text(text)} "
+    # the same words with number swaps undone, to catch "us3l3ss"
+    unleet = f" {cleaned.strip().translate(LEET)} "
+    # the text with every space removed too, to catch "use less" and "u.s.e.l.e.s.s"
+    squashed = squash(text)
+    for phrase in rules.never_say:
+        # whole-word matches, with and without number swaps
+        if f" {phrase} " in cleaned or f" {phrase.translate(LEET)} " in unleet:
+            return phrase
+        # squashed match only for phrases of 2+ words, so "never_say: kill" does not block "skill"
+        if " " in phrase and squash(phrase) in squashed:
+            return phrase
+    return ""
+
+
 # Save a tool rule, but never let a later rule make an earlier one weaker
 def _set_rule(rules, tool, policy):
     # look up any rule already saved for this tool
@@ -471,8 +489,8 @@ def parse_rules(text, source="<rules>"):
             else:
                 rules.when.append(rule)
         # hide: rules need the Rust engine; without it, fail closed rather than silently skip them
-        elif line.startswith("hide:"):
-            errors.append(f"{source} line {number}: hide: needs the Rust engine (install a prebuilt origuard wheel, "
+        elif line.startswith("hide:") or line.startswith("check:"):
+            errors.append(f"{source} line {number}: {line.split(':')[0]}: needs the Rust engine (install a prebuilt origuard wheel, "
                           "or unset ORIGUARD_PURE_PYTHON)")
         # what to do with tools that have no rule: default = ask
         elif line.startswith("default"):
@@ -547,6 +565,9 @@ class Guard:
             return self._engine.policy_for(str(tool), args)
         # start with the tool's own rule, a matching pattern rule, or the default
         policy = _base_policy(self.rules, tool)
+        # a banned phrase inside an argument blocks the call: the AI can't say it through a tool
+        if kwargs is not None and any(_check_phrases(self.rules, str(v)) for v in kwargs.values()):
+            return "block"
         # check any argument-level "where" rules for this tool; keep whichever matching policy is strictest
         if kwargs is not None:
             for arg, op, expected, cond_policy in _conditions_for(self.rules, clean_name(tool)):
@@ -663,22 +684,8 @@ class Guard:
         if self._engine is not None:
             phrase = self._engine.check_text(str(text))
             return (not phrase), phrase
-        # clean the text the same way the phrases were cleaned
-        cleaned = f" {clean_text(text)} "
-        # the same words with number swaps undone, to catch "us3l3ss"
-        unleet = f" {cleaned.strip().translate(LEET)} "
-        # the text with every space removed too, to catch "use less" and "u.s.e.l.e.s.s"
-        squashed = squash(text)
-        # look for each banned phrase
-        for phrase in self.rules.never_say:
-            # whole-word matches, with and without number swaps
-            if f" {phrase} " in cleaned or f" {phrase.translate(LEET)} " in unleet:
-                return False, phrase
-            # squashed match only for phrases of 2+ words, so "never_say: kill" does not block "skill"
-            if " " in phrase and squash(phrase) in squashed:
-                return False, phrase
-        # nothing banned was found
-        return True, ""
+        phrase = _check_phrases(self.rules, text)
+        return (not phrase), phrase
 
     # Hide secrets and personal data named in hide: rules; returns (new text, list of kinds hidden)
     def redact(self, text):
@@ -687,6 +694,14 @@ class Guard:
             return str(text), []
         out, hidden = self._engine.redact(str(text))
         return out, list(hidden)
+
+    # Check text the AI is about to read (a user message, web page, email or other tool result) for
+    # prompt-injection tricks; returns (ok, name of the trick). Needs check: injection in the rules.
+    def check_input(self, text):
+        if self._engine is None:
+            return True, ""
+        trick = self._engine.check_input(str(text))
+        return (not trick), trick
 
     # Find the when: reminders a user message triggers; returns a list of reminder texts (each only once)
     def reminders(self, user_text):

@@ -105,6 +105,11 @@ impl Engine {
         self.rules.reminders(text)
     }
 
+    /// The name of the prompt-injection trick found in the text, or "" (needs check: injection).
+    fn check_input(&self, text: &str) -> &'static str {
+        self.rules.check_input(text).unwrap_or("")
+    }
+
     /// The text with every hide: kind replaced by "[hidden email]" and so on, plus the kinds hidden.
     fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         self.rules.redact(text)

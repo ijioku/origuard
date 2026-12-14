@@ -122,6 +122,12 @@ class Guard {
     return phrase == null ? [true, ""] : [false, phrase];
   }
 
+  // Check text the AI is about to read (user message, web page, email) for prompt-injection tricks; returns [ok, trick]
+  checkInput(text) {
+    const trick = this.engine.checkInput(String(text));
+    return trick == null ? [true, ""] : [false, trick];
+  }
+
   // Hide secrets and personal data named in hide: rules; returns { text, hidden }
   redact(text) {
     return this.engine.redact(String(text));
