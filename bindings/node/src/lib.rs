@@ -9,7 +9,7 @@ use std::collections::HashMap;
 /// Parsed .zen rules, ready to answer questions.
 #[napi]
 pub struct Engine {
-    rules: core::Rules,
+    engine: core::Engine,
 }
 
 #[napi]
@@ -19,44 +19,47 @@ impl Engine {
     pub fn new(text: String, source: Option<String>) -> Result<Self> {
         let source = source.unwrap_or_else(|| "<text>".to_string());
         core::parse_rules(&text, &source)
-            .map(|rules| Engine { rules })
+            .map(|rules| Engine {
+                engine: core::Engine::new(rules),
+            })
             .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))
     }
 
     /// "allow", "ask" or "block" for a tool. Pass the call's arguments (as text) to check "where" rules too.
     #[napi]
     pub fn policy_for(&self, tool: String, args: Option<HashMap<String, String>>) -> &'static str {
-        match args {
-            None => self.rules.policy_for(&tool).as_str(),
-            Some(args) => {
-                let pairs: Vec<(String, String)> = args.into_iter().collect();
-                self.rules.policy_for_call(&tool, &pairs).as_str()
-            }
-        }
+        let pairs: Option<Vec<(String, String)>> = args.map(|a| a.into_iter().collect());
+        self.engine.decide(&tool, pairs.as_deref()).as_str()
+    }
+
+    /// Count one use of a tool for rate limits (call it after the tool ran).
+    #[napi]
+    pub fn record(&self, tool: String) {
+        self.engine.record(&tool)
     }
 
     /// The first banned phrase in the text, or null if the text is fine.
     #[napi]
     pub fn check_text(&self, text: String) -> Option<String> {
-        self.rules.check_text(&text).map(str::to_string)
+        self.engine.rules.check_text(&text).map(str::to_string)
     }
 
     /// The reminders a user message triggers, each only once.
     #[napi]
     pub fn reminders(&self, text: String) -> Vec<String> {
-        self.rules.reminders(&text)
+        self.engine.rules.reminders(&text)
     }
 
     /// The name of the prompt-injection trick found in the text, or null (needs protect: injection).
     #[napi]
     pub fn check_input(&self, text: String) -> Option<String> {
-        self.rules.check_input(&text).map(str::to_string)
+        self.engine.rules.check_input(&text).map(str::to_string)
     }
 
     /// The text with every protect: data kind replaced by "[hidden email]" and so on, plus the kinds hidden.
     #[napi]
     pub fn redact(&self, text: String) -> Redacted {
-        let (text, hidden) = self.rules.redact(&text);
+        let (text, hidden) = self.engine.rules.redact(&text);
         Redacted {
             text,
             hidden: hidden.into_iter().map(str::to_string).collect(),
@@ -66,13 +69,14 @@ impl Engine {
     /// The policy for tools with no rule.
     #[napi(getter)]
     pub fn default_policy(&self) -> &'static str {
-        self.rules.default.as_str()
+        self.engine.rules.default.as_str()
     }
 
     /// Tool name -> policy, for tools with a plain never_do rule.
     #[napi(getter)]
     pub fn tools(&self) -> HashMap<String, String> {
-        self.rules
+        self.engine
+            .rules
             .tools
             .iter()
             .map(|(t, p)| (t.clone(), p.as_str().to_string()))

@@ -18,6 +18,7 @@ default = ask                  # tools with no rule (ask is the default if left 
 never_do: send_money where amount > 5000 = block    # rules can look at the tool's arguments
 never_do: read_file where path matches "*.env" = block
 never_do: delete_* = block     # a pattern covers every tool it matches, including new ones
+never_do: send_email more than 20 per hour = block   # rate limit: per second, minute, hour or day
 protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
 protect: personal_data         # emails, phone numbers and card numbers are hidden: guard.redact(text)
 protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
@@ -37,6 +38,9 @@ A banned phrase (or a `protect: ... = block` kind) inside a tool's arguments blo
 `protect: injection` makes `guard.check_input(text)` look for known prompt-injection tricks in text the AI is about to read:
 a user's message, or a tool result such as a web page or email. It catches common wordings, including number swaps and extra words,
 not every possible one.
+A rate limit counts each time the tool runs (with a pattern, all matching tools count together). Once the count in the window
+reaches the number, the next call gets the limit's policy (`ask` or `block`). The gatekeeper counts each `/check` it doesn't block.
+Rate limits need the Rust engine.
 A tool's own rule beats a pattern rule (`never_do: delete_temp = allow` next to `delete_* = block`); among patterns, the strictest wins.
 With `default = allow`, a tool that has no rule but has a risky verb in its name (delete, pay, send, run, install and others) still asks first.
 Give it its own rule (`never_do: run_tests = allow`) to let it run.

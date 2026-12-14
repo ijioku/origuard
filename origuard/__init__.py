@@ -435,6 +435,11 @@ def parse_rules(text, source="<rules>"):
             body = line[len("never_do:"):].strip()
             # drop a "| note" written after the rule, e.g. "send_email = ask | show draft"
             body = body.split("|", 1)[0]
+            # rate limits need the Rust engine; without it, fail closed rather than read "more than" as part of the name
+            if " more than " in f" {body.lower()} ":
+                errors.append(f"{source} line {number}: rate limits need the Rust engine (install a prebuilt origuard wheel, "
+                              "or unset ORIGUARD_PURE_PYTHON)")
+                continue
             # split "tool [where cond] = policy" into left side and policy (use rpartition so == inside where stays intact)
             if "=" in body:
                 left, _, policy = body.rpartition("=")
@@ -620,7 +625,8 @@ class Guard:
         # allowed tools run straight away
         else:
             self._log(name, "allowed", kwargs)
-        # only now does the real tool run
+        # count the use for rate limits, then (only now) the real tool runs
+        self._record(tool)
         return func(**kwargs)
 
     # The same lock for async code: waits for an async on_ask and an async tool
@@ -643,11 +649,17 @@ class Guard:
             self._log(name, "approved", kwargs)
         else:
             self._log(name, "allowed", kwargs)
+        self._record(tool)
         result = func(**kwargs)
         # await the tool's result if the tool is async
         if inspect.isawaitable(result):
             result = await result
         return result
+
+    # Count one use of a tool for rate limits (only the Rust engine has rate limits)
+    def _record(self, tool):
+        if self._engine is not None:
+            self._engine.record(str(tool))
 
     # Log a refusal and build the message the AI sees instead of the tool's result
     def _refuse(self, name, outcome, kwargs):

@@ -46,7 +46,8 @@ fn text_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 /// Answer one request. Kept apart from the network code so it can be tested directly.
-pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Answer {
+pub fn handle(engine: &core::Engine, method: &str, path: &str, body: &[u8]) -> Answer {
+    let rules = &engine.rules;
     // drop any "?query" part of the address
     let path = path.split('?').next().unwrap_or("");
     match (method, path) {
@@ -82,7 +83,11 @@ pub fn handle(rules: &core::Rules, method: &str, path: &str, body: &[u8]) -> Ans
             };
             let pairs: Vec<(String, String)> =
                 args.iter().map(|(k, v)| (k.clone(), as_text(v))).collect();
-            let policy = rules.policy_for_call(tool, &pairs);
+            let policy = engine.decide(tool, Some(&pairs));
+            // an answer that lets the call go ahead counts as one use for rate limits
+            if policy != core::Policy::Block {
+                engine.record(tool);
+            }
             (
                 200,
                 json!({ "tool": core::clean_name(tool), "policy": policy.as_str() }),
@@ -254,7 +259,7 @@ fn respond(stream: &mut TcpStream, (status, value): Answer) {
 }
 
 /// Answer one connection: read the request, check the token, decide, reply.
-fn serve_connection(mut stream: TcpStream, rules: &core::Rules, token: Option<&str>) {
+fn serve_connection(mut stream: TcpStream, engine: &core::Engine, token: Option<&str>) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let answer = match read_request(&mut stream) {
@@ -272,7 +277,7 @@ fn serve_connection(mut stream: TcpStream, rules: &core::Rules, token: Option<&s
                     .is_some_and(|g| same_secret(g.as_bytes(), t.as_bytes())),
             };
             if allowed {
-                handle(rules, &req.method, &req.path, &req.body)
+                handle(engine, &req.method, &req.path, &req.body)
             } else {
                 error(401, "missing or wrong token")
             }
@@ -292,7 +297,7 @@ impl Drop for Slot {
 
 /// Serve requests forever on `listener`. Each connection runs on its own thread with time limits.
 pub fn serve(listener: TcpListener, rules: core::Rules, token: Option<String>) {
-    let rules = Arc::new(rules);
+    let rules = Arc::new(core::Engine::new(rules));
     let token: Arc<Option<String>> = Arc::new(token);
     let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
