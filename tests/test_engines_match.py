@@ -25,6 +25,8 @@ RULE_TEXTS = [
     "never_do: d where = block\nnever_do: where x > 1 = block\nnever_do: e where a > 1 = sometimes",
     "never_do: a = block # note\nnever_do: b#c = ask\nnever_say: shut up   #x\nnever_say: #fail # tag\n"
     "when: hi = remind \"#1 yes # no\" # c\nwhen: ho = remind \u201cok # fine\u201d #c\ndefault = allow\t# t\nnever_do: d where p contains \" #x\" = block # q",
+    "instead: skip a part = write it in one line\ninstead: rename the headings = keep Summary # note\nnever_do: q = block\n"
+    "insteadx: y\ninstead:\nnever_do: rename the headings = keep Summary",
     "when: x = remind \"\"\nwhen: y = remind \"\"\"\nwhen: z = remind  \"a\" b\"  \nwhen: q=remind\"no space\"",
 ]
 

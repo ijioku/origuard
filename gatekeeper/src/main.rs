@@ -2,8 +2,7 @@
 //! Set ORIGUARD_TOKEN to require "Authorization: Bearer <token>" on every request.
 
 use origuard_core as core;
-use origuard_gatekeeper::{handle, MAX_BODY};
-use std::io::Read;
+use std::net::TcpListener;
 use std::process::exit;
 
 fn usage() -> ! {
@@ -40,7 +39,7 @@ fn main() {
         .filter(|t| !t.is_empty());
 
     let address = format!("{host}:{port}");
-    let server = tiny_http::Server::http(&address).unwrap_or_else(|e| {
+    let listener = TcpListener::bind(&address).unwrap_or_else(|e| {
         eprintln!("[ORIGUARD] cannot listen on {address}: {e}");
         exit(1);
     });
@@ -48,48 +47,9 @@ fn main() {
         eprintln!("[ORIGUARD] warning: listening beyond this computer without ORIGUARD_TOKEN");
     }
     // the real port, in case 0 was asked for (the system picks a free one)
-    let real = server
-        .server_addr()
-        .to_ip()
+    let real = listener
+        .local_addr()
         .map_or(address.clone(), |a| a.to_string());
     println!("[ORIGUARD] gatekeeper ready on http://{real} with rules from {path}");
-
-    for mut request in server.incoming_requests() {
-        let answer = if !authorized(&request, token.as_deref()) {
-            (
-                401,
-                serde_json::json!({ "error": "missing or wrong token", "policy": "block" }),
-            )
-        } else {
-            // read at most one byte past the limit, so oversized bodies are refused
-            let mut body = Vec::new();
-            let limit = (MAX_BODY + 1) as u64;
-            match request.as_reader().take(limit).read_to_end(&mut body) {
-                Ok(_) => handle(&rules, request.method().as_str(), request.url(), &body),
-                Err(_) => (
-                    400,
-                    serde_json::json!({ "error": "could not read the request", "policy": "block" }),
-                ),
-            }
-        };
-        let (status, value) = answer;
-        let header = tiny_http::Header::from_bytes("Content-Type", "application/json")
-            .expect("valid header");
-        let response = tiny_http::Response::from_string(value.to_string())
-            .with_status_code(status)
-            .with_header(header);
-        let _ = request.respond(response);
-    }
-}
-
-/// True if no token is set, or the request carries "Authorization: Bearer <token>".
-fn authorized(request: &tiny_http::Request, token: Option<&str>) -> bool {
-    let Some(token) = token else { return true };
-    request.headers().iter().any(|h| {
-        h.field.equiv("Authorization")
-            && h.value
-                .as_str()
-                .strip_prefix("Bearer ")
-                .is_some_and(|given| given == token)
-    })
+    origuard_gatekeeper::serve(listener, rules, token);
 }

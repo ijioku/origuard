@@ -194,3 +194,20 @@ fn lookalike_letters_are_caught() {
     }
     assert_eq!(find_word("\u{043a}ill", &["kill"]), Some("kill"));
 }
+
+#[test]
+fn instead_lines_are_advice_not_locks() {
+    let text = "instead: skip a part = write it in one line instead\nnever_do: send_money = block";
+    let r = parse_rules(text, "t").unwrap();
+    assert_eq!(r.tools.len(), 1);
+    assert_eq!(
+        classify(text, &[] as &[&str]),
+        Layers {
+            locks: 1,
+            settings: 0,
+            guides: 1
+        }
+    );
+    let e = parse_rules("never_do: skip a part = write it in one line", "t").unwrap_err();
+    assert!(e.errors[0].contains("instead:"));
+}

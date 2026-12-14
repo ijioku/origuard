@@ -25,7 +25,9 @@ Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters
 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
 A typo such as `nevr_do:` stops startup and names the line.
-`define:` and `do:` lines are allowed in the same file and are ignored by the guard.
+`define:`, `do:` and `instead:` lines are allowed in the same file and are ignored by the guard: they are advice for the AI.
+Use `instead:` for "don't do X, do Y" advice, e.g. `instead: skip a part = write it in one line`. `never_do:` only takes allow, ask or block,
+so advice can never be mistaken for a lock (a `never_do:` line with anything else stops startup).
 `#` starts a comment, on its own line or after a rule. A `#` inside "quotes", inside a word (`a#b`) or right after the keyword (`never_say: #tag`) stays part of the rule.
 
 ## Install
@@ -108,6 +110,7 @@ GET  /health                                                       ->  {"ok": tr
 - It listens only on this computer (127.0.0.1) unless `--host` says otherwise.
 - Set `ORIGUARD_TOKEN` to require `Authorization: Bearer <token>` on every request.
 - Broken rules stop it from starting. Treat any error answer, or no answer, as `block`.
+- Each connection runs on its own thread with time limits (5 seconds per read, 10 per request, 64 at once), so one slow or stuck client can't hold up the others.
 
 ## Run
 
@@ -124,4 +127,4 @@ cargo test -p origuard-core -p origuard-gatekeeper
 - Guards actions, not advice: it cannot make the AI's answers correct.
 - Not yet tested with other people's agents or attacked by outside testers.
 
-Copyright (c) 2026 Amarachukwu Chikwekwem. Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, learning and research use. Businesses need a [commercial license](COMMERCIAL-LICENSE.md). Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem.
+Copyright (c) 2026 Amarachukwu Chikwekwem. Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, learning and research use. Businesses need a [commercial license](COMMERCIAL-LICENSE.md). The downloads also include open-source Rust pieces under their own licences, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Orizen™ and OriGuard™ are trademarks of Amarachukwu Chikwekwem.
