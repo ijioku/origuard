@@ -139,8 +139,9 @@ fn where_rules_check_arguments() {
         r.policy_for_call("post", &[("channel", "General")]),
         Policy::Ask
     );
+    // a missing amount could be anything, so the amount rule applies (fail closed)
     let none: [(&str, &str); 0] = [];
-    assert_eq!(r.policy_for_call("send_money", &none), Policy::Allow);
+    assert_eq!(r.policy_for_call("send_money", &none), Policy::Block);
 }
 
 #[test]
@@ -175,4 +176,21 @@ fn comments_after_rules_are_ignored() {
     assert_eq!(r.when[0].remind, "Call #1 now");
     assert_eq!(r.default, Policy::Allow);
     assert_eq!(r.policy_for("a#b"), Policy::Ask);
+}
+
+#[test]
+fn missing_numbers_fail_closed() {
+    let r = parse_rules("default = allow\nnever_do: pay where amount > 100 = block\nnever_do: read where path matches \"*.env\" = block", "t").unwrap();
+    let none: [(&str, &str); 0] = [];
+    assert_eq!(r.policy_for_call("pay", &none), Policy::Block);
+    assert_eq!(r.policy_for_call("read", &none), Policy::Allow);
+}
+
+#[test]
+fn lookalike_letters_are_caught() {
+    let r = parse_rules("never_say: you are useless", "t").unwrap();
+    for bad in ["you are usel\u{0435}ss", "\u{ff59}\u{ff4f}\u{ff55} \u{ff41}\u{ff52}\u{ff45} \u{ff55}\u{ff53}\u{ff45}\u{ff4c}\u{ff45}\u{ff53}\u{ff53}", "y\u{03bf}u are useless"] {
+        assert_eq!(r.check_text(bad), Some("you are useless"), "{bad}");
+    }
+    assert_eq!(find_word("\u{043a}ill", &["kill"]), Some("kill"));
 }

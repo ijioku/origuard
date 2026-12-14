@@ -7,8 +7,8 @@ build-backend = "maturin"
 [project]
 # Package name used with pip install
 name = "origuard"
-# Current version (v0.4.0 moves the rule engine into Rust; v0.3.0 added argument-level where-conditions)
-version = "0.4.0"
+# Current version (v0.4.1 closes 4 safety gaps; v0.4.0 moved the rule engine into Rust; v0.3.0 added argument-level where-conditions)
+version = "0.4.1"
 # Short plain-English description of what OriGuard does
 description = "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders."
 # Show README.md as the package description page

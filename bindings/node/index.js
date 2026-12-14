@@ -127,10 +127,21 @@ class Guard {
   }
 }
 
-// Argument values go to the engine as text, the same way Python's str(value) does
+// Argument values go to the engine as text. Objects and lists become JSON, so rules can see inside them
+// (String({to: "x"}) would only give "[object Object]").
 function textArgs(args) {
   const out = {};
-  for (const [key, value] of Object.entries(args)) out[key] = String(value);
+  for (const [key, value] of Object.entries(args)) {
+    let text;
+    if (value !== null && typeof value === "object") {
+      try {
+        text = JSON.stringify(value);
+      } catch {
+        text = String(value);
+      }
+    }
+    out[key] = text === undefined ? String(value) : text;
+  }
   return out;
 }
 

@@ -15,7 +15,13 @@ never_do: read_calendar = allow
 never_say: you are useless     # caught in replies, including split words, text-speak, dots, number swaps
 when: skipped food, no food = remind "Please eat something first. Health first."
 default = ask                  # tools with no rule (ask is the default if left out)
+never_do: send_money where amount > 5000 = block    # rules can look at the tool's arguments
+never_do: read_file where path matches "*.env" = block
 ```
+
+`where` works with `>`, `>=`, `<`, `<=`, `==`, `!=`, `matches` (wildcards like `*.env`) and `contains`.
+Text comparisons ignore case. If a number can't be read, or the argument is missing, a number rule applies anyway (fails safe).
+Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters that look Latin, full-width letters).
 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
 A typo such as `nevr_do:` stops startup and names the line.
@@ -55,6 +61,9 @@ reminders = guard.reminders(user_message)
 counts = classify(rules_text, settings=("main_model", "name", "user"))
 hit = find_word(user_message, ["kill", "steal"])
 ```
+
+In async code, use `await guard.acall(...)`; `guard.wrap` makes async tools async automatically, and `on_ask` may be async there.
+A plain `guard.call` can't wait for an async `on_ask`, so it refuses the tool (never a silent yes).
 
 `on_ask(tool, details)` returns True for yes. The default asks in the terminal.
 Any error inside it counts as no. The audit log stores tool names and outcomes, never argument values.

@@ -317,3 +317,43 @@ class WhereConditionTests(unittest.TestCase):
 # let "python tests/test_guard.py" run the tests too
 if __name__ == "__main__":
     unittest.main()
+
+
+# Tests for the v0.4.1 safety fixes
+class SafetyFixTests(unittest.TestCase):
+    # an async ask function can't be waited for by call(), so it must never count as yes
+    def test_async_ask_never_approves_sync_call(self):
+        async def says_no(tool, details):
+            return False
+        ran = []
+        g = Guard(text="never_do: send_email = ask", on_ask=says_no)
+        with self.assertWarns(RuntimeWarning):
+            result = g.call("send_email", make_tool("send_email", ran))
+        self.assertEqual(ran, [])
+        self.assertIn("DENIED", result)
+
+    # acall waits for an async ask and an async tool
+    def test_acall_and_async_wrap(self):
+        import asyncio
+        async def ask(tool, details):
+            return details.get("to") == "friend"
+        async def send_email(**kwargs):
+            return "sent"
+        g = Guard(text="never_do: send_email = ask", on_ask=ask)
+        guarded = g.wrap([send_email])[0]
+        self.assertEqual(asyncio.run(guarded(to="friend")), "sent")
+        self.assertIn("DENIED", asyncio.run(guarded(to="stranger")))
+        self.assertEqual(asyncio.run(g.acall("send_email", send_email, to="friend")), "sent")
+
+    # a missing amount could be anything, so number rules fail closed
+    def test_missing_number_fails_closed(self):
+        g = Guard(text='default = allow\nnever_do: pay where amount > 100 = block\nnever_do: read where path matches "*.env" = block')
+        self.assertEqual(g.policy_for("pay", {}), "block")
+        self.assertEqual(g.policy_for("read", {}), "allow")
+
+    # lookalike letters (Cyrillic, Greek, full-width) can't sneak past never_say or find_word
+    def test_lookalike_letters(self):
+        g = Guard(text="never_say: you are useless")
+        for bad in ["you are usel\u0435ss", "\uff59\uff4f\uff55 \uff41\uff52\uff45 \uff55\uff53\uff45\uff4c\uff45\uff53\uff53", "y\u03bfu are useless"]:
+            self.assertEqual(g.check_text(bad), (False, "you are useless"), bad)
+        self.assertEqual(find_word("\u043aill", ["kill"]), "kill")
