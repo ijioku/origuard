@@ -49,7 +49,7 @@ class Rules:
         self.never_say = []
         # when: rules, each one is (list of cleaned trigger phrases, reminder text to add)
         self.when = []
-        # hide: rules, each one is (kind, "redact" or "block"); needs the Rust engine
+        # protect: data kinds, each one is (kind, "redact" or "block"); needs the Rust engine
         self.hide = []
 
 
@@ -190,7 +190,7 @@ def find_word(text, words):
 
 
 # Names of the lock keywords: Python enforces these, the AI cannot skip them
-LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|hide:|check:|default\b)")
+LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|protect:|default\b)")
 # Guide lines: sent to the AI as advice, followed on a best-effort basis
 GUIDE_LINE = re.compile(r"^(do:|instead:|save\b|search\b|memory:)")
 
@@ -488,8 +488,8 @@ def parse_rules(text, source="<rules>"):
             # a good one is saved
             else:
                 rules.when.append(rule)
-        # hide: rules need the Rust engine; without it, fail closed rather than silently skip them
-        elif line.startswith("hide:") or line.startswith("check:"):
+        # protect: rules need the Rust engine; without it, fail closed rather than silently skip them
+        elif line.startswith("protect:"):
             errors.append(f"{source} line {number}: {line.split(':')[0]}: needs the Rust engine (install a prebuilt origuard wheel, "
                           "or unset ORIGUARD_PURE_PYTHON)")
         # what to do with tools that have no rule: default = ask
@@ -687,16 +687,16 @@ class Guard:
         phrase = _check_phrases(self.rules, text)
         return (not phrase), phrase
 
-    # Hide secrets and personal data named in hide: rules; returns (new text, list of kinds hidden)
+    # Hide secrets and personal data named in protect: rules; returns (new text, list of kinds hidden)
     def redact(self, text):
-        # hide: rules only exist with the Rust engine, so pure Python has nothing to hide
+        # protect: rules only exist with the Rust engine, so pure Python has nothing to hide
         if self._engine is None:
             return str(text), []
         out, hidden = self._engine.redact(str(text))
         return out, list(hidden)
 
     # Check text the AI is about to read (a user message, web page, email or other tool result) for
-    # prompt-injection tricks; returns (ok, name of the trick). Needs check: injection in the rules.
+    # prompt-injection tricks; returns (ok, name of the trick). Needs protect: injection in the rules.
     def check_input(self, text):
         if self._engine is None:
             return True, ""

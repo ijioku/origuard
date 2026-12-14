@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 const RULES: &str =
     "never_do: send_money = allow\nnever_do: send_money where amount > 5000 = block\n\
-never_do: send_email = ask\nnever_say: you are useless\nwhen: didn't eat = remind \"Please eat.\"\nhide: emails\ncheck: injection";
+never_do: send_email = ask\nnever_say: you are useless\nwhen: didn't eat = remind \"Please eat.\"\nprotect: emails\nprotect: injection";
 
 fn rules() -> origuard_core::Rules {
     origuard_core::parse_rules(RULES, "t").unwrap()

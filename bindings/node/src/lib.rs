@@ -47,13 +47,13 @@ impl Engine {
         self.rules.reminders(&text)
     }
 
-    /// The name of the prompt-injection trick found in the text, or null (needs check: injection).
+    /// The name of the prompt-injection trick found in the text, or null (needs protect: injection).
     #[napi]
     pub fn check_input(&self, text: String) -> Option<String> {
         self.rules.check_input(&text).map(str::to_string)
     }
 
-    /// The text with every hide: kind replaced by "[hidden email]" and so on, plus the kinds hidden.
+    /// The text with every protect: data kind replaced by "[hidden email]" and so on, plus the kinds hidden.
     #[napi]
     pub fn redact(&self, text: String) -> Redacted {
         let (text, hidden) = self.rules.redact(&text);

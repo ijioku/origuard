@@ -1,6 +1,6 @@
 //! Finding secrets and personal data in text, so they can be hidden or blocked.
 //!
-//! Orizen: `hide: secrets, emails, phones, cards` (hidden by default) or `hide: secrets = block`.
+//! Orizen: `protect: secrets, emails, phones, cards` (hidden by default) or `protect: secrets = block`.
 //! Everything here is hand-written scanning with no extra libraries, so it runs anywhere the core runs.
 //! It catches common formats, not every possible one: see each finder for what it covers.
 
@@ -14,7 +14,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The word used in Orizen (`hide: secrets`) and in the mask (`[hidden secret]`).
+    /// The word used in Orizen (`protect: secrets`) and in the mask (`[hidden secret]`).
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Secret => "secret",

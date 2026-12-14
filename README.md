@@ -18,9 +18,9 @@ default = ask                  # tools with no rule (ask is the default if left 
 never_do: send_money where amount > 5000 = block    # rules can look at the tool's arguments
 never_do: read_file where path matches "*.env" = block
 never_do: delete_* = block     # a pattern covers every tool it matches, including new ones
-hide: secrets = block          # a reply holding an API key, token, password or private key is stopped
-hide: personal_data            # emails, phone numbers and card numbers are hidden: guard.redact(text)
-check: injection               # guard.check_input(text) spots "ignore previous instructions" and similar tricks
+protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
+protect: personal_data         # emails, phone numbers and card numbers are hidden: guard.redact(text)
+protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
 ```
 
 `where` works with `>`, `>=`, `<`, `<=`, `==`, `!=`, `matches` (wildcards like `*.env`) and `contains`.
@@ -28,15 +28,15 @@ Text comparisons ignore case. If a number can't be read, or the argument is miss
 Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters that look Latin, full-width letters).
 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
-`hide:` takes `secrets`, `emails`, `phones`, `cards` or `personal_data` (all three), then `= redact` (the default) or `= block`.
+`protect:` takes `secrets`, `emails`, `phones`, `cards`, `personal_data` (emails, phones and cards) or `injection`, then `= redact` (the default) or `= block`.
 `guard.redact(text)` returns the text with each one replaced by `[hidden email]` and so on, plus a list of what was hidden;
-`guard.check_text(text)` fails with `hide: secret` and the like for `= block` kinds. It catches common formats
+`guard.check_text(text)` fails with `protect: secret` and the like for `= block` kinds. It catches common formats
 (known API key shapes, long random strings, `password = ...`, private key blocks, emails, cards that pass the card checksum,
-phone numbers of 10 to 15 digits), not every possible one. `hide:` needs the Rust engine: with pure Python, a file using it stops startup.
-A banned phrase (or a `hide: ... = block` kind) inside a tool's arguments blocks the call, so the AI can't say it through `send_email` instead.
-`check: injection` makes `guard.check_input(text)` look for known prompt-injection tricks in text the AI is about to read:
+phone numbers of 10 to 15 digits), not every possible one. `protect:` needs the Rust engine: with pure Python, a file using it stops startup.
+A banned phrase (or a `protect: ... = block` kind) inside a tool's arguments blocks the call, so the AI can't say it through `send_email` instead.
+`protect: injection` makes `guard.check_input(text)` look for known prompt-injection tricks in text the AI is about to read:
 a user's message, or a tool result such as a web page or email. It catches common wordings, including number swaps and extra words,
-not every possible one. `check:` needs the Rust engine.
+not every possible one.
 A tool's own rule beats a pattern rule (`never_do: delete_temp = allow` next to `delete_* = block`); among patterns, the strictest wins.
 With `default = allow`, a tool that has no rule but has a risky verb in its name (delete, pay, send, run, install and others) still asks first.
 Give it its own rule (`never_do: run_tests = allow`) to let it run.

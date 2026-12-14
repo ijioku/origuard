@@ -1,7 +1,7 @@
 //! Spotting prompt-injection and jailbreak attempts in text an AI is about to read:
 //! a user's message, or a tool result such as a web page, email or file.
 //!
-//! Orizen: `check: injection`. These are word patterns, so they catch the common, known tricks
+//! Orizen: `protect: injection`. These are word patterns, so they catch the common, known tricks
 //! (including number swaps, lookalike letters and extra words in between), not every possible one.
 //! A model-based check for new or reworded tricks is planned as a paid feature.
 

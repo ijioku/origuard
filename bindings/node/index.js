@@ -128,7 +128,7 @@ class Guard {
     return trick == null ? [true, ""] : [false, trick];
   }
 
-  // Hide secrets and personal data named in hide: rules; returns { text, hidden }
+  // Hide secrets and personal data named in protect: rules; returns { text, hidden }
   redact(text) {
     return this.engine.redact(String(text));
   }
