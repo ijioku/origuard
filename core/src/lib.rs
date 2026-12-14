@@ -63,9 +63,9 @@ pub struct Rules {
     pub never_say: Vec<String>,
     /// reminder rules
     pub when: Vec<WhenRule>,
-    /// `hide:` rules: kinds of sensitive data to hide, and whether finding one blocks the text (true) or only hides it
+    /// `protect:` data kinds to hide, and whether finding one blocks the text (true) or only hides it
     pub hide: Vec<(Kind, bool)>,
-    /// `check: injection`: look for prompt-injection tricks in text the AI is about to read
+    /// `protect: injection`: look for prompt-injection tricks in text the AI is about to read
     pub check_injection: bool,
     /// banned phrases in ready-to-match forms, built once by `prepare` (parse_rules calls it)
     #[doc(hidden)]
@@ -453,8 +453,7 @@ fn is_lock_line(line: &str) -> bool {
     starts_with_word(line, "never_do")
         || starts_with_word(line, "never_say")
         || line.starts_with("when:")
-        || line.starts_with("hide:")
-        || line.starts_with("check:")
+        || line.starts_with("protect:")
         || starts_with_word(line, "default")
 }
 
@@ -1006,22 +1005,35 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 Ok(rule) => rules.when.push(rule),
                 Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
             }
-        } else if let Some(body) = line.strip_prefix("hide:") {
-            // "hide: secrets, emails = block"; without "= ..." the data is hidden (redacted)
+        } else if let Some(body) = line.strip_prefix("protect:") {
+            // "protect: secrets, emails, injection = block"; without "= ..." data is hidden (redacted)
             let (list, action) = body.split_once('=').unwrap_or((body, "redact"));
             let block = match strip(action).to_lowercase().as_str() {
                 "redact" | "hide" => false,
                 "block" => true,
                 other => {
                     errors.push(format!(
-                        "{source} line {number}: hide: takes redact or block, not '{other}'"
+                        "{source} line {number}: protect: takes redact or block, not '{other}'"
                     ));
                     continue;
                 }
             };
-            let mut any = false;
-            for word in list.split(',').map(clean_name).filter(|w| !w.is_empty()) {
-                any = true;
+            let words: Vec<String> = list
+                .split(',')
+                .map(clean_name)
+                .filter(|w| !w.is_empty())
+                .collect();
+            if words.is_empty() {
+                errors.push(format!(
+                    "{source} line {number}: protect: lists nothing to protect"
+                ));
+            }
+            for word in words {
+                if word == "injection" || word == "injections" {
+                    // tricks are always reported by check_input; redact or block makes no difference here
+                    rules.check_injection = true;
+                    continue;
+                }
                 match Kind::parse_list(&word) {
                     Some(kinds) => {
                         for kind in kinds {
@@ -1032,33 +1044,9 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                         }
                     }
                     None => errors.push(format!(
-                        "{source} line {number}: hide: doesn't know '{word}' (use secrets, emails, phones, cards or personal_data)"
+                        "{source} line {number}: protect: doesn't know '{word}' \
+                         (use secrets, emails, phones, cards, personal_data or injection)"
                     )),
-                }
-            }
-            if !any {
-                errors.push(format!(
-                    "{source} line {number}: hide: lists nothing to hide"
-                ));
-            }
-        } else if let Some(body) = line.strip_prefix("check:") {
-            let words: Vec<String> = body
-                .split(',')
-                .map(clean_name)
-                .filter(|w| !w.is_empty())
-                .collect();
-            if words.is_empty() {
-                errors.push(format!(
-                    "{source} line {number}: check: lists nothing to check"
-                ));
-            }
-            for word in words {
-                if word == "injection" || word == "injections" {
-                    rules.check_injection = true;
-                } else {
-                    errors.push(format!(
-                        "{source} line {number}: check: doesn't know '{word}' (use injection)"
-                    ));
                 }
             }
         } else if line.starts_with("default") {
@@ -1221,7 +1209,7 @@ impl Rules {
     ) -> Policy {
         let name = clean_name(tool);
         let mut policy = self.policy_for(tool);
-        // a banned phrase (or a `hide: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
+        // a banned phrase (or a `protect: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
         if args
             .iter()
             .any(|(_, v)| self.check_text(v.as_ref()).is_some())
@@ -1241,8 +1229,8 @@ impl Rules {
         policy
     }
 
-    /// Check a reply for banned phrases, then for `hide: ... = block` data.
-    /// Returns the first banned phrase (in rule order), or "hide: secret" and the like, or None if the text is fine.
+    /// Check a reply for banned phrases, then for `protect: ... = block` data.
+    /// Returns the first banned phrase (in rule order), or "protect: secret" and the like, or None if the text is fine.
     pub fn check_text(&self, text: &str) -> Option<&str> {
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
@@ -1256,14 +1244,14 @@ impl Rules {
         find_sensitive(text, &blocking)
             .first()
             .map(|f| match f.kind {
-                Kind::Secret => "hide: secret",
-                Kind::Card => "hide: card",
-                Kind::Email => "hide: email",
-                Kind::Phone => "hide: phone",
+                Kind::Secret => "protect: secret",
+                Kind::Card => "protect: card",
+                Kind::Email => "protect: email",
+                Kind::Phone => "protect: phone",
             })
     }
 
-    /// Hide every `hide:` kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
+    /// Hide every `protect:` data kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
     pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
         let (out, found) = sensitive::redact(text, &kinds);
@@ -1271,7 +1259,7 @@ impl Rules {
     }
 
     /// Check text the AI is about to read (a user message or a tool result) for prompt-injection tricks.
-    /// Returns the trick's name, or None. Does nothing without `check: injection`.
+    /// Returns the trick's name, or None. Does nothing without `protect: injection`.
     pub fn check_input(&self, text: &str) -> Option<&'static str> {
         if self.check_injection {
             find_injection(text)

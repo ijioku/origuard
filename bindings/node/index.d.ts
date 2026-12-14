@@ -33,9 +33,9 @@ export declare class Guard {
   ): { [K in keyof T]: (args?: Parameters<T[K]>[0]) => Promise<Awaited<ReturnType<T[K]>> | string> };
   /** [true, ""] if the text is fine, or [false, phrase] with the banned phrase found. */
   checkText(text: string): [boolean, string];
-  /** Check text the AI is about to read for prompt-injection tricks (needs `check: injection`). */
+  /** Check text the AI is about to read for prompt-injection tricks (needs `protect: injection`). */
   checkInput(text: string): [boolean, string];
-  /** Hide secrets and personal data named in `hide:` rules, as "[hidden email]" and so on. */
+  /** Hide secrets and personal data named in `protect:` rules, as "[hidden email]" and so on. */
   redact(text: string): { text: string; hidden: string[] };
   /** The reminders a user message triggers, each only once. */
   reminders(userText: string): string[];
