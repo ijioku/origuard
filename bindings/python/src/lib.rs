@@ -71,7 +71,7 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
 /// Parsed .zen rules kept inside Rust, so each check skips re-reading them. Guard uses one of these.
 #[pyclass(frozen)]
 struct Engine {
-    rules: core::Rules,
+    engine: core::Engine,
 }
 
 #[pymethods]
@@ -81,38 +81,41 @@ impl Engine {
     #[pyo3(signature = (text, source="<rules>"))]
     fn new(text: &str, source: &str) -> PyResult<Self> {
         core::parse_rules(text, source)
-            .map(|rules| Engine { rules })
+            .map(|rules| Engine {
+                engine: core::Engine::new(rules),
+            })
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
     }
 
     /// "allow", "ask" or "block" for a tool. `args` is None (skip where rules) or (name, str(value)) pairs.
     #[pyo3(signature = (tool, args=None))]
     fn policy_for(&self, tool: &str, args: Option<Vec<(String, String)>>) -> &'static str {
-        match args {
-            None => self.rules.policy_for(tool),
-            Some(args) => self.rules.policy_for_call(tool, &args),
-        }
-        .as_str()
+        self.engine.decide(tool, args.as_deref()).as_str()
+    }
+
+    /// Count one use of a tool for rate limits (call it after the tool ran).
+    fn record(&self, tool: &str) {
+        self.engine.record(tool)
     }
 
     /// The first banned phrase in the text, or "".
     fn check_text(&self, text: &str) -> String {
-        self.rules.check_text(text).unwrap_or("").to_string()
+        self.engine.rules.check_text(text).unwrap_or("").to_string()
     }
 
     /// The reminders a message triggers, each only once.
     fn reminders(&self, text: &str) -> Vec<String> {
-        self.rules.reminders(text)
+        self.engine.rules.reminders(text)
     }
 
     /// The name of the prompt-injection trick found in the text, or "" (needs protect: injection).
     fn check_input(&self, text: &str) -> &'static str {
-        self.rules.check_input(text).unwrap_or("")
+        self.engine.rules.check_input(text).unwrap_or("")
     }
 
     /// The text with every protect: data kind replaced by "[hidden email]" and so on, plus the kinds hidden.
     fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
-        self.rules.redact(text)
+        self.engine.rules.redact(text)
     }
 }
 

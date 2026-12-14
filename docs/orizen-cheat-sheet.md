@@ -9,7 +9,7 @@ Every line belongs to one of **3 layers**:
 
 | Keyword | Layer | Example | What it does | Locked by code? |
 |---|---|---|---|---|
-| `never_do:` | **LOCK** | `never_do: send_money = block` | Sets what happens when the AI tries a tool. Patterns work too: `never_do: delete_* = block`. A tool's own rule beats a pattern. | **Yes** |
+| `never_do:` | **LOCK** | `never_do: send_money = block` | Sets what happens when the AI tries a tool. Patterns work too: `never_do: delete_* = block`. A tool's own rule beats a pattern. Rate limits: `never_do: send_email more than 20 per hour = block`. | **Yes** |
 | `never_say:` | **LOCK** | `never_say: you are useless` | Phrase the AI's replies are checked for (catches split words, text-speak, dots, number swaps). | **Yes, by a phrase check** |
 | `when:` | **LOCK** | `when: skipped food, no food = remind "Please eat first."` | Checks the user's message (comma = OR) and always adds the reminder to the reply. | **Yes** |
 | `protect:` | **LOCK** | `protect: secrets = block` / `protect: personal_data, injection` | Finds API keys, passwords, emails, phones and card numbers (`redact`, the default, hides them; `block` stops the reply), and prompt-injection tricks in incoming text (`check_input`). | **Yes** |

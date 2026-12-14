@@ -10,6 +10,8 @@
 //! The rules here behave exactly like OriGuard's original Python engine.
 
 pub mod injection;
+pub mod limits;
+pub use limits::{Engine, Limit};
 pub mod sensitive;
 pub use injection::find_injection;
 pub use sensitive::{find_sensitive, Finding, Kind};
@@ -65,6 +67,8 @@ pub struct Rules {
     pub when: Vec<WhenRule>,
     /// `protect:` data kinds to hide, and whether finding one blocks the text (true) or only hides it
     pub hide: Vec<(Kind, bool)>,
+    /// rate limits: "never_do: send_email more than 20 per hour = block"
+    pub limits: Vec<Limit>,
     /// `protect: injection`: look for prompt-injection tricks in text the AI is about to read
     pub check_injection: bool,
     /// banned phrases in ready-to-match forms, built once by `prepare` (parse_rules calls it)
@@ -97,6 +101,7 @@ impl Default for Rules {
             when: Vec::new(),
             hide: Vec::new(),
             check_injection: false,
+            limits: Vec::new(),
             prepared: Prepared::default(),
         }
     }
@@ -948,10 +953,44 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
             };
             // an optional "where" condition after the tool name
             let (tool, where_text) = split_where(left);
+            // an optional rate limit: "send_email more than 20 per hour"
+            let (tool, limit) = match limits::split_limit(tool) {
+                Ok(found) => found,
+                Err(problem) => {
+                    errors.push(format!("{source} line {number}: {problem}"));
+                    continue;
+                }
+            };
             let tool = clean_name(tool);
             let policy = strip(policy).to_lowercase();
             if tool.is_empty() {
                 errors.push(format!("{source} line {number}: never_do has no tool name"));
+                continue;
+            }
+            if let Some((max, window)) = limit {
+                if where_text.is_some() {
+                    errors.push(format!(
+                        "{source} line {number}: a rate limit can't also have a where condition"
+                    ));
+                    continue;
+                }
+                match Policy::parse(&policy) {
+                    Some(Policy::Ask) | Some(Policy::Block) => rules.limits.push(Limit {
+                        tool,
+                        max,
+                        window,
+                        policy: Policy::parse(&policy).unwrap_or(Policy::Block),
+                    }),
+                    _ if policy.is_empty() => rules.limits.push(Limit {
+                        tool,
+                        max,
+                        window,
+                        policy: Policy::Block,
+                    }),
+                    _ => errors.push(format!(
+                        "{source} line {number}: a rate limit needs ask or block, not '{policy}'"
+                    )),
+                }
                 continue;
             }
             let mut condition = None;

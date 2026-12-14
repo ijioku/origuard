@@ -9,8 +9,8 @@ const RULES: &str =
     "never_do: send_money = allow\nnever_do: send_money where amount > 5000 = block\n\
 never_do: send_email = ask\nnever_say: you are useless\nwhen: didn't eat = remind \"Please eat.\"\nprotect: emails\nprotect: injection";
 
-fn rules() -> origuard_core::Rules {
-    origuard_core::parse_rules(RULES, "t").unwrap()
+fn rules() -> origuard_core::Engine {
+    origuard_core::Engine::new(origuard_core::parse_rules(RULES, "t").unwrap())
 }
 
 fn post(path: &str, body: Value) -> (u16, Value) {
@@ -51,6 +51,30 @@ fn check_uses_where_rules() {
         post("/check", json!({"tool": "anything_else"})).1["policy"],
         "ask"
     );
+}
+
+#[test]
+fn rate_limits_count_allowed_checks() {
+    let e = origuard_core::Engine::new(
+        origuard_core::parse_rules(
+            "never_do: ping = allow\nnever_do: ping more than 2 per hour = block",
+            "t",
+        )
+        .unwrap(),
+    );
+    let ask = || {
+        handle(
+            &e,
+            "POST",
+            "/check",
+            json!({"tool": "ping"}).to_string().as_bytes(),
+        )
+        .1["policy"]
+            .clone()
+    };
+    assert_eq!(ask(), "allow");
+    assert_eq!(ask(), "allow");
+    assert_eq!(ask(), "block");
 }
 
 #[test]

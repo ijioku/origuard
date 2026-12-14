@@ -155,3 +155,9 @@ test("protect: injection and banned phrases in arguments", async () => {
   assert.deepEqual(g.checkInput("hello"), [true, ""]);
   assert.match(await g.call("send_email", () => "SENT", { body: "u r useless" }), /BLOCKED/);
 });
+
+test("rate limits inside never_do", async () => {
+  const g = new Guard({ text: "never_do: send_email = allow\nnever_do: send_email more than 1 per hour = block" });
+  assert.equal(await g.call("send_email", () => "SENT", {}), "SENT");
+  assert.match(await g.call("send_email", () => "SENT", {}), /BLOCKED/);
+});

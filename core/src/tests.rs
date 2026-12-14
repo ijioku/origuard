@@ -408,3 +408,33 @@ fn banned_phrases_inside_arguments_block_the_call() {
         Policy::Block
     );
 }
+
+#[test]
+fn rate_limits() {
+    let r = parse_rules(
+        "never_do: send_email = allow\nnever_do: send_email more than 2 per hour = block\nnever_do: delete_* more than 1 per minute = ask",
+        "t",
+    )
+    .unwrap();
+    let e = Engine::new(r);
+    let none: Option<&[(&str, &str)]> = None;
+    assert_eq!(e.decide_at("send_email", none, 0.0), Policy::Allow);
+    e.record_at("send_email", 0.0);
+    e.record_at("Send Email", 10.0);
+    assert_eq!(e.decide_at("send_email", none, 20.0), Policy::Block);
+    // an hour after the first use, one slot is free again
+    assert_eq!(e.decide_at("send_email", none, 3600.5), Policy::Allow);
+    // a pattern limit counts every tool it covers together
+    e.record_at("delete_a", 100.0);
+    assert_eq!(e.decide_at("delete_b", none, 110.0), Policy::Ask);
+    assert_eq!(e.decide_at("delete_b", none, 161.0), Policy::Ask); // default is ask anyway
+    for bad in [
+        "never_do: x more than lots per hour = block",
+        "never_do: x more than 5 per week = block",
+        "never_do: x more than 5 per hour = allow",
+        "never_do: x more than 5 = block",
+        "never_do: x more than 5 per hour where a > 1 = block",
+    ] {
+        assert!(parse_rules(bad, "t").is_err(), "{bad}");
+    }
+}

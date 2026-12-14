@@ -103,7 +103,8 @@ class Guard {
     } else {
       this._log(name, "allowed", args);
     }
-    // only now does the real tool run
+    // count the use for rate limits, then (only now) the real tool runs
+    this.engine.record(String(tool));
     return func(args);
   }
 
