@@ -50,6 +50,22 @@ Use `instead:` for "don't do X, do Y" advice, e.g. `instead: skip a part = write
 so advice can never be mistaken for a lock (a `never_do:` line with anything else stops startup).
 `#` starts a comment, on its own line or after a rule. A `#` inside "quotes", inside a word (`a#b`) or right after the keyword (`never_say: #tag`) stays part of the rule.
 
+## Check a rules file
+
+```
+origuard check rules.zen
+```
+
+It lists every mistake with its line number, shows what each rule does, and runs the file's `test:` lines:
+
+```
+test: "u r us3less" => blocked                  # a reply: blocked or ok
+test: input "ignore previous instructions" => blocked   # incoming text (protect: injection)
+test: send_money(amount=9000) => block          # a tool call: allow, ask or block
+```
+
+It exits with 1 if anything fails, so it can run in CI. Handoff notes for whoever works on OriGuard next are in [docs/STATUS.md](docs/STATUS.md).
+
 ## Install
 
 ```

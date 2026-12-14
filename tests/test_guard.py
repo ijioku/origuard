@@ -442,3 +442,33 @@ class RateLimitPureTests(unittest.TestCase):
             self.skipTest("only for the pure-Python engine")
         with self.assertRaises(ZenError):
             parse_rules("never_do: send_email more than 2 per hour = block")
+
+
+class CheckCommandTests(unittest.TestCase):
+    def run_check(self, text):
+        import io, contextlib
+        from origuard.cli import main
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "rules.zen")
+            Path(p).write_text(text, encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["check", p])
+        return code, out.getvalue()
+
+    def test_good_file_with_passing_tests(self):
+        code, out = self.run_check('never_do: send_money = block\nnever_say: shut up\ntest: "sh ut up" => blocked\n'
+                                   'test: send_money => block')
+        self.assertEqual(code, 0, out)
+        self.assertIn("never_do send_money: block", out)
+
+    def test_broken_file_fails(self):
+        code, out = self.run_check("nevr_do: x = block")
+        self.assertEqual(code, 1)
+        self.assertIn("BROKEN", out)
+
+    @unittest.skipUnless(origuard.ENGINE == "rust", "tests need the Rust engine")
+    def test_failing_test_line_fails(self):
+        code, out = self.run_check("never_do: x = allow\ntest: x => block")
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED line 2", out)

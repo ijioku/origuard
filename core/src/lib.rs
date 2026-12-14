@@ -9,7 +9,9 @@
 //! (Python, TypeScript, a gatekeeper server) wraps it and does that part.
 //! The rules here behave exactly like OriGuard's original Python engine.
 
+pub mod checks;
 pub mod injection;
+pub use checks::{run_tests, TestResult};
 pub mod limits;
 pub use limits::{Engine, Limit};
 pub mod sensitive;
@@ -131,12 +133,12 @@ fn is_space(c: char) -> bool {
 }
 
 /// Python's str.strip().
-fn strip(s: &str) -> &str {
+pub(crate) fn strip(s: &str) -> &str {
     s.trim_matches(is_space)
 }
 
 /// Python's str.splitlines(): the same line breaks, so line numbers match.
-fn split_lines(text: &str) -> Vec<&str> {
+pub(crate) fn split_lines(text: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
@@ -1102,8 +1104,9 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
             || starts_with_word(line, "save")
             || starts_with_word(line, "search")
             || line.starts_with("memory:")
+            || line.starts_with("test:")
         {
-            // Orizen personality lines: the guard ignores them
+            // Orizen personality lines and rule tests: the guard ignores them
             continue;
         } else if let Some(word) = looks_like_keyword(line) {
             errors.push(format!(
