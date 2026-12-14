@@ -88,11 +88,10 @@ fn mistakes_answer_block() {
 
 /// Start the real server on a free port; returns it and the port.
 fn start(rules_text: &str, token: Option<&str>) -> (Child, u16) {
-    let dir = std::env::temp_dir().join(format!(
-        "origuard-gk-{}-{}",
-        std::process::id(),
-        token.is_some()
-    ));
+    // each server gets its own folder: tests run in parallel, and a shared rules file could be read half-written
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("origuard-gk-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("rules.zen");
     std::fs::write(&file, rules_text).unwrap();
