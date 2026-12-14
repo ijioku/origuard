@@ -6,13 +6,14 @@ use origuard_core as core;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-/// What parse_rules hands back to Python: (tools, conditions, default, never_say, when).
+/// What parse_rules hands back to Python: (tools, conditions, default, never_say, when, hide).
 type ParsedRules<'py> = (
     Bound<'py, PyDict>,
     Bound<'py, PyDict>,
     &'static str,
     Vec<String>,
     Vec<(Vec<String>, String)>,
+    Vec<(&'static str, &'static str)>,
 );
 
 /// The rule value as Python sees it: a float for >, >=, <, <=, text otherwise.
@@ -52,12 +53,18 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
         .into_iter()
         .map(|w| (w.phrases, w.remind))
         .collect();
+    let hide = rules
+        .hide
+        .iter()
+        .map(|(k, block)| (k.as_str(), if *block { "block" } else { "redact" }))
+        .collect();
     Ok((
         tools,
         conditions,
         rules.default.as_str(),
         rules.never_say,
         when,
+        hide,
     ))
 }
 
@@ -96,6 +103,11 @@ impl Engine {
     /// The reminders a message triggers, each only once.
     fn reminders(&self, text: &str) -> Vec<String> {
         self.rules.reminders(text)
+    }
+
+    /// The text with every hide: kind replaced by "[hidden email]" and so on, plus the kinds hidden.
+    fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
+        self.rules.redact(text)
     }
 }
 

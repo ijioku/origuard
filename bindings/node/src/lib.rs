@@ -47,6 +47,16 @@ impl Engine {
         self.rules.reminders(&text)
     }
 
+    /// The text with every hide: kind replaced by "[hidden email]" and so on, plus the kinds hidden.
+    #[napi]
+    pub fn redact(&self, text: String) -> Redacted {
+        let (text, hidden) = self.rules.redact(&text);
+        Redacted {
+            text,
+            hidden: hidden.into_iter().map(str::to_string).collect(),
+        }
+    }
+
     /// The policy for tools with no rule.
     #[napi(getter)]
     pub fn default_policy(&self) -> &'static str {
@@ -65,6 +75,13 @@ impl Engine {
 }
 
 /// The first blocked word or phrase found in the text, or null.
+/// What redact hands back.
+#[napi(object)]
+pub struct Redacted {
+    pub text: String,
+    pub hidden: Vec<String>,
+}
+
 #[napi]
 pub fn find_word(text: String, words: Vec<String>) -> Option<String> {
     core::find_word(&text, &words).map(str::to_string)

@@ -49,6 +49,8 @@ class Rules:
         self.never_say = []
         # when: rules, each one is (list of cleaned trigger phrases, reminder text to add)
         self.when = []
+        # hide: rules, each one is (kind, "redact" or "block"); needs the Rust engine
+        self.hide = []
 
 
 # Make a tool name easy to compare: lowercase, spaces to underscores
@@ -188,7 +190,7 @@ def find_word(text, words):
 
 
 # Names of the lock keywords: Python enforces these, the AI cannot skip them
-LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|default\b)")
+LOCK_LINE = re.compile(r"^(never_do\b|never_say\b|when:|hide:|default\b)")
 # Guide lines: sent to the AI as advice, followed on a best-effort basis
 GUIDE_LINE = re.compile(r"^(do:|instead:|save\b|search\b|memory:)")
 
@@ -468,6 +470,10 @@ def parse_rules(text, source="<rules>"):
             # a good one is saved
             else:
                 rules.when.append(rule)
+        # hide: rules need the Rust engine; without it, fail closed rather than silently skip them
+        elif line.startswith("hide:"):
+            errors.append(f"{source} line {number}: hide: needs the Rust engine (install a prebuilt origuard wheel, "
+                          "or unset ORIGUARD_PURE_PYTHON)")
         # what to do with tools that have no rule: default = ask
         elif line.startswith("default"):
             # take the value after "="
@@ -674,6 +680,14 @@ class Guard:
         # nothing banned was found
         return True, ""
 
+    # Hide secrets and personal data named in hide: rules; returns (new text, list of kinds hidden)
+    def redact(self, text):
+        # hide: rules only exist with the Rust engine, so pure Python has nothing to hide
+        if self._engine is None:
+            return str(text), []
+        out, hidden = self._engine.redact(str(text))
+        return out, list(hidden)
+
     # Find the when: reminders a user message triggers; returns a list of reminder texts (each only once)
     def reminders(self, user_text):
         # the Rust engine does the same matching, faster
@@ -702,7 +716,7 @@ if _native is not None:
     def parse_rules(text, source="<rules>"):
         # Rust lists every mistake; turn them into the usual ZenError
         try:
-            tools, conditions, default, never_say, when = _native.parse_rules(str(text), str(source))
+            tools, conditions, default, never_say, when, hide = _native.parse_rules(str(text), str(source))
         except ValueError as e:
             raise ZenError(str(e)) from None
         # fill a normal Rules object so apps that read guard.rules see no change
@@ -710,6 +724,7 @@ if _native is not None:
         rules.tools, rules.default, rules.never_say = tools, default, never_say
         rules.conditions = {tool: [tuple(c) for c in conds] for tool, conds in conditions.items()}
         rules.when = [(list(phrases), reminder) for phrases, reminder in when]
+        rules.hide = [tuple(h) for h in hide]
         return rules
 
     # Same cleanup as above, done in Rust

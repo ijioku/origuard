@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 const RULES: &str =
     "never_do: send_money = allow\nnever_do: send_money where amount > 5000 = block\n\
-never_do: send_email = ask\nnever_say: you are useless\nwhen: didn't eat = remind \"Please eat.\"";
+never_do: send_email = ask\nnever_say: you are useless\nwhen: didn't eat = remind \"Please eat.\"\nhide: emails";
 
 fn rules() -> origuard_core::Rules {
     origuard_core::parse_rules(RULES, "t").unwrap()
@@ -63,6 +63,10 @@ fn text_and_reminders() {
     assert_eq!(
         post("/reminders", json!({"text": "I didnt eat"})).1,
         json!({"reminders": ["Please eat."]})
+    );
+    assert_eq!(
+        post("/redact", json!({"text": "mail jo@x.com"})).1,
+        json!({"text": "mail [hidden email]", "hidden": ["email"]})
     );
 }
 

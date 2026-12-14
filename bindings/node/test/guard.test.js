@@ -142,3 +142,9 @@ test("wildcard tool names and risky verbs", async () => {
   assert.equal(g.policyFor("read_file"), "allow");
   assert.match(await g.call("sendEmail", () => "SENT", { to: "a" }), /DENIED/);
 });
+
+test("hide: redacts and blocks", () => {
+  const g = new Guard({ text: "hide: secrets = block\nhide: emails" });
+  assert.deepEqual(g.redact("mail jo@x.com"), { text: "mail [hidden email]", hidden: ["email"] });
+  assert.deepEqual(g.checkText("password: hunter22"), [false, "hide: secret"]);
+});

@@ -122,6 +122,11 @@ class Guard {
     return phrase == null ? [true, ""] : [false, phrase];
   }
 
+  // Hide secrets and personal data named in hide: rules; returns { text, hidden }
+  redact(text) {
+    return this.engine.redact(String(text));
+  }
+
   // The reminders a user message triggers, each only once
   reminders(userText) {
     return this.engine.reminders(String(userText));

@@ -289,3 +289,66 @@ fn prepared_phrases_match_the_slow_path() {
         Some("you are useless")
     );
 }
+
+#[test]
+fn hide_finds_common_secrets_and_personal_data() {
+    let r = parse_rules("hide: secrets, personal_data", "t").unwrap();
+    let cases = [
+        ("key AKIAIOSFODNN7EXAMPLE here", "key [hidden secret] here"),
+        (
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "[hidden secret]",
+        ),
+        ("password = hunter22!", "password = [hidden secret]"),
+        (
+            "{\"api_key\": \"abc123def456\"}",
+            "{\"api_key\": \"[hidden secret]\"}",
+        ),
+        (
+            "mail me at jo.doe+x@example.co.uk.",
+            "mail me at [hidden email].",
+        ),
+        ("card 4111 1111 1111 1111 ok", "card [hidden card] ok"),
+        ("call +234 803 123 4567 now", "call [hidden phone] now"),
+        ("call (555) 123-4567", "call [hidden phone]"),
+        (
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY----- done",
+            "[hidden secret] done",
+        ),
+        (
+            "tok eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2ln end",
+            "tok [hidden secret] end",
+        ),
+        ("Xq7pL2mN9vB4kR8sT1wY6zA3cD5fG0hJ", "[hidden secret]"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(r.redact(text).0, want, "{text}");
+    }
+    // things that must stay
+    for text in [
+        "order 12345 costs 5000 naira",
+        "4111 1111 1111 1112",
+        "commit 3f786850e387550fdab836ed7e6dc881de23001b",
+        "the token: abc",
+        "see https://example.com/docs/a_very_long_path_name_without_digits",
+        "email@localhost",
+        "on 2026-12-14 at 10:30",
+        "3.14159265358979",
+    ] {
+        assert_eq!(r.redact(text).0, text, "{text}");
+    }
+    assert_eq!(r.check_text("password = hunter22"), None);
+    let b = parse_rules("hide: secrets = block\nhide: emails", "t").unwrap();
+    assert_eq!(b.check_text("password = hunter22"), Some("hide: secret"));
+    assert_eq!(b.check_text("a@b.com"), None);
+    assert_eq!(
+        b.redact("a@b.com and password=hunter22").1,
+        vec!["email", "secret"]
+    );
+}
+
+#[test]
+fn hide_mistakes_are_reported() {
+    let e = parse_rules("hide: passports\nhide: emails = maybe\nhide:", "t").unwrap_err();
+    assert_eq!(e.errors.len(), 3, "{:?}", e.errors);
+}
