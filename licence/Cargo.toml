@@ -1,0 +1,15 @@
+[package]
+name = "origuard-licence"
+version = "0.10.0"
+edition = "2021"
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+description = "Checks OriGuard licence keys offline (Ed25519 signatures). Also the owner's signing tool."
+publish = false
+
+[dependencies]
+ed25519-dalek = "3.0.0"
+base64 = "0.23"
+serde_json = "1"
+origuard-core = { path = "../core" }
+getrandom = "0.4"
