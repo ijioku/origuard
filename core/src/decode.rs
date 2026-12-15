@@ -292,16 +292,31 @@ pub fn rearranged(text: &str) -> Vec<String> {
         }
     };
     add(text.chars().rev().collect());
-    add(text
-        .chars()
+    add(rot13(text));
+    out.extend(squeezed(text).into_iter().filter(|t| t != text));
+    out
+}
+
+/// ROT13: each English letter moved 13 places ("a" <-> "n").
+pub fn rot13(text: &str) -> String {
+    text.chars()
         .map(|c| match c {
             'a'..='m' | 'A'..='M' => char::from(c as u8 + 13),
             'n'..='z' | 'N'..='Z' => char::from(c as u8 - 13),
             other => other,
         })
-        .collect());
+        .collect()
+}
+
+/// The text with letters repeated 3+ times squeezed to one and to two ("seeecret" -> "secret" and
+/// "seecret"). Empty when nothing is stretched, so ordinary text costs nothing extra.
+pub fn squeezed(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for keep in [1, 2] {
-        add(squeeze(text, keep));
+        let t = squeeze(text, keep);
+        if t != text && !out.contains(&t) {
+            out.push(t);
+        }
     }
     out
 }

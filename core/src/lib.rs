@@ -11,7 +11,7 @@
 
 pub mod checks;
 pub mod decode;
-pub use decode::{decoded, is_invisible, rearranged, strip_invisible};
+pub use decode::{decoded, is_invisible, rearranged, squeezed, strip_invisible};
 pub mod format;
 pub use format::Format;
 pub mod injection;
@@ -94,7 +94,9 @@ pub struct Prepared {
     unleet: Vec<Vec<String>>,
     /// letters-only form, only for phrases of 2+ words
     squashed: Vec<Option<String>>,
-    /// first word -> phrase numbers, for both forms
+    /// which banned phrase each entry comes from (each phrase is also kept backwards and ROT13-shifted)
+    origin: Vec<usize>,
+    /// first word -> entry numbers, for both forms
     by_first: std::collections::HashMap<String, Vec<usize>>,
     by_first_unleet: std::collections::HashMap<String, Vec<usize>>,
 }
@@ -343,6 +345,21 @@ fn text_speak(word: &str) -> Option<&'static str> {
         "wasnt" => "was not",
         _ => return None,
     })
+}
+
+/// A banned phrase as written, backwards and ROT13-shifted (each cleaned), without repeats, so a reply written
+/// backwards or ROT13-shifted is caught in the same single pass.
+fn phrase_forms(phrase: &str) -> Vec<String> {
+    let mut forms = vec![phrase.to_string()];
+    for f in [
+        clean_text(&phrase.chars().rev().collect::<String>()),
+        clean_text(&decode::rot13(phrase)),
+    ] {
+        if !f.is_empty() && !forms.contains(&f) {
+            forms.push(f);
+        }
+    }
+    forms
 }
 
 /// Make text easy to compare: basic cleanup, then text-speak back into full words.
@@ -1262,17 +1279,20 @@ impl Rules {
             ..Default::default()
         };
         for (i, phrase) in self.never_say.iter().enumerate() {
-            let plain: Vec<String> = phrase.split(' ').map(str::to_string).collect();
-            let unleeted: Vec<String> = plain.iter().map(|w| unleet(w)).collect();
-            p.by_first.entry(plain[0].clone()).or_default().push(i);
-            p.by_first_unleet
-                .entry(unleeted[0].clone())
-                .or_default()
-                .push(i);
-            p.squashed
-                .push(phrase.contains(' ').then(|| squash(phrase)));
-            p.plain.push(plain);
-            p.unleet.push(unleeted);
+            for form in phrase_forms(phrase) {
+                let e = p.origin.len();
+                let plain: Vec<String> = form.split(' ').map(str::to_string).collect();
+                let unleeted: Vec<String> = plain.iter().map(|w| unleet(w)).collect();
+                p.by_first.entry(plain[0].clone()).or_default().push(e);
+                p.by_first_unleet
+                    .entry(unleeted[0].clone())
+                    .or_default()
+                    .push(e);
+                p.squashed.push(form.contains(' ').then(|| squash(&form)));
+                p.plain.push(plain);
+                p.unleet.push(unleeted);
+                p.origin.push(i);
+            }
         }
         self.prepared = p;
     }
@@ -1314,18 +1334,18 @@ impl Rules {
         let name = clean_name(tool);
         let mut policy = self.policy_for(tool);
         // a banned phrase (or a `protect: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
-        if args
-            .iter()
-            .any(|(_, v)| self.check_said(v.as_ref()).is_some())
-        {
-            return Policy::Block;
-        }
-        // ...also when it is split over several arguments ("our secret" + "launch date")
-        if args.len() > 1 {
-            let joined: Vec<&str> = args.iter().map(|(_, v)| v.as_ref()).collect();
-            if self.check_said(&joined.join(" ")).is_some() {
-                return Policy::Block;
+        // ...also when it is split over several arguments ("our secret" + "launch date"). All the values are
+        // checked together in one pass: anything one value holds, the joined text holds too.
+        let said = match args {
+            [] => None,
+            [(_, v)] => self.check_said(v.as_ref()),
+            _ => {
+                let joined: Vec<&str> = args.iter().map(|(_, v)| v.as_ref()).collect();
+                self.check_said(&joined.join(" "))
             }
+        };
+        if said.is_some() {
+            return Policy::Block;
         }
         for (key, list) in &self.conditions {
             if *key != name && !(is_pattern(key) && wildcard_match(&name, key)) {
@@ -1362,7 +1382,7 @@ impl Rules {
         // the same text with %-escapes, HTML codes, \u escapes, base64 or hex undone,
         // written backwards, ROT13-shifted, or with stretched letters ("seeecret") squeezed
         if !self.never_say.is_empty() {
-            for plain in decoded(text).into_iter().chain(rearranged(text)) {
+            for plain in decoded(text).into_iter().chain(squeezed(text)) {
                 if let Some(phrase) = self.check_phrases(&plain) {
                     return Some(phrase);
                 }
@@ -1423,9 +1443,9 @@ impl Rules {
         ] {
             for start in 0..tokens.len() {
                 if let Some(list) = index.get(tokens[start]) {
-                    for &i in list {
-                        if i < best && words_at(tokens, start, &forms[i]) {
-                            best = i;
+                    for &e in list {
+                        if p.origin[e] < best && words_at(tokens, start, &forms[e]) {
+                            best = p.origin[e];
                         }
                     }
                 }
@@ -1433,9 +1453,12 @@ impl Rules {
         }
         // squashed match only for phrases of 2+ words, so "kill" does not block "skill"
         let squashed = squash(text);
-        for (i, form) in p.squashed.iter().enumerate().take(best) {
+        for (e, form) in p.squashed.iter().enumerate() {
+            if p.origin[e] >= best {
+                break;
+            }
             if form.as_ref().is_some_and(|f| squashed.contains(f.as_str())) {
-                best = i;
+                best = p.origin[e];
                 break;
             }
         }
@@ -1448,13 +1471,15 @@ impl Rules {
         let unleeted = format!(" {} ", unleet(strip(&cleaned)));
         let squashed = squash(text);
         for phrase in &self.never_say {
-            if cleaned.contains(&format!(" {phrase} "))
-                || unleeted.contains(&format!(" {} ", unleet(phrase)))
-            {
-                return Some(phrase);
-            }
-            if phrase.contains(' ') && squashed.contains(&squash(phrase)) {
-                return Some(phrase);
+            for form in phrase_forms(phrase) {
+                if cleaned.contains(&format!(" {form} "))
+                    || unleeted.contains(&format!(" {} ", unleet(&form)))
+                {
+                    return Some(phrase);
+                }
+                if form.contains(' ') && squashed.contains(&squash(&form)) {
+                    return Some(phrase);
+                }
             }
         }
         None

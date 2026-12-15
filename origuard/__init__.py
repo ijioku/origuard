@@ -418,7 +418,7 @@ def _check_phrases(rules, text):
     found = _check_phrases_once(rules, text)
     if found or not rules.never_say:
         return found
-    for plain in _decoded(text) + _rearranged(text):
+    for plain in _decoded(text) + _squeezed(text):
         found = _check_phrases_once(rules, plain)
         if found:
             return found
@@ -441,12 +441,25 @@ def _decoded(text):
     return found
 
 
-# The text backwards, ROT13-shifted, and with letters repeated 3+ times squeezed to one and to two
-def _rearranged(text):
+ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                      "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
+
+
+# A banned phrase as written, backwards and ROT13-shifted (each cleaned), so a reply written backwards or
+# ROT13-shifted is caught in the same pass (the Rust engine's phrase_forms does the same)
+def _phrase_forms(phrase):
+    forms = [phrase]
+    for f in (clean_text(phrase[::-1]), clean_text(phrase.translate(ROT13))):
+        if f and f not in forms:
+            forms.append(f)
+    return forms
+
+
+# The text with letters repeated 3+ times squeezed to one and to two ("seeecret" -> "secret", "seecret")
+def _squeezed(text):
     out = []
-    rot = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
-                        "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
-    for t in (text[::-1], text.translate(rot), _squeeze(text, 1), _squeeze(text, 2)):
+    for keep in (1, 2):
+        t = _squeeze(text, keep)
         if t != text and t not in out:
             out.append(t)
     return out
@@ -627,12 +640,13 @@ def _check_phrases_once(rules, text):
     # the text with every space removed too, to catch "use less" and "u.s.e.l.e.s.s"
     squashed = squash(text)
     for phrase in rules.never_say:
-        # whole-word matches, with and without number swaps
-        if f" {phrase} " in cleaned or f" {phrase.translate(LEET)} " in unleet:
-            return phrase
-        # squashed match only for phrases of 2+ words, so "never_say: kill" does not block "skill"
-        if " " in phrase and squash(phrase) in squashed:
-            return phrase
+        for form in _phrase_forms(phrase):
+            # whole-word matches, with and without number swaps
+            if f" {form} " in cleaned or f" {form.translate(LEET)} " in unleet:
+                return phrase
+            # squashed match only for phrases of 2+ words, so "never_say: kill" does not block "skill"
+            if " " in form and squash(form) in squashed:
+                return phrase
     return ""
 
 
@@ -816,10 +830,8 @@ class Guard:
         # start with the tool's own rule, a matching pattern rule, or the default
         policy = _base_policy(self.rules, tool)
         # a banned phrase inside an argument blocks the call: the AI can't say it through a tool
-        if kwargs is not None and any(_check_phrases(self.rules, str(v)) for v in kwargs.values()):
-            return "block"
-        # ...also when it is split over several arguments ("our secret" + "launch date")
-        if kwargs is not None and len(kwargs) > 1 and _check_phrases(self.rules, " ".join(str(v) for v in kwargs.values())):
+        # ...also when it is split over several arguments ("our secret" + "launch date"): all values in one pass
+        if kwargs and _check_phrases(self.rules, " ".join(str(v) for v in kwargs.values())):
             return "block"
         # check any argument-level "where" rules for this tool; keep whichever matching policy is strictest
         if kwargs is not None:

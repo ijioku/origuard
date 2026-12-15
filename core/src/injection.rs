@@ -464,6 +464,81 @@ fn join_letters(cleaned: &str) -> String {
     out.join(" ")
 }
 
+/// For each word that can start a pattern, the patterns it can start (built once). Lets a check skip
+/// straight to the few patterns a text could match.
+fn starts_index(
+    groups: &[&'static [&'static str]],
+) -> std::collections::HashMap<&'static str, Vec<usize>> {
+    let mut index: std::collections::HashMap<&'static str, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, first) in groups.iter().enumerate() {
+        for w in first.iter() {
+            let list = index.entry(w).or_default();
+            if !list.contains(&i) {
+                list.push(i);
+            }
+        }
+    }
+    index
+}
+
+/// The first of `patterns` (in list order) found in `tokens`, by its number.
+fn first_match(
+    tokens: &[String],
+    patterns: &[&[&[&str]]],
+    index: &std::collections::HashMap<&'static str, Vec<usize>>,
+) -> Option<usize> {
+    let mut candidates: Vec<usize> = tokens
+        .iter()
+        .filter_map(|t| index.get(t.as_str()))
+        .flatten()
+        .copied()
+        .collect();
+    candidates.sort_unstable();
+    candidates.dedup();
+    candidates
+        .into_iter()
+        .find(|&i| matches_anywhere(tokens, patterns[i]))
+}
+
+/// Pattern parts, plus an index from each first word to the patterns starting with it.
+type PatternIndex = (
+    Vec<&'static [&'static [&'static str]]>,
+    std::collections::HashMap<&'static str, Vec<usize>>,
+);
+
+fn english_patterns() -> &'static PatternIndex {
+    static CELL: std::sync::OnceLock<PatternIndex> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| {
+        let parts: Vec<&'static [&'static [&'static str]]> =
+            PATTERNS.iter().map(|p| p.parts).collect();
+        let firsts: Vec<&'static [&'static str]> = parts.iter().map(|p| p[0]).collect();
+        let index = starts_index(&firsts);
+        (parts, index)
+    })
+}
+
+fn other_language_patterns() -> &'static std::collections::HashMap<&'static str, Vec<usize>> {
+    static CELL: std::sync::OnceLock<std::collections::HashMap<&'static str, Vec<usize>>> =
+        std::sync::OnceLock::new();
+    CELL.get_or_init(|| {
+        let firsts: Vec<&'static [&'static str]> = OTHER_LANGUAGES.iter().map(|p| p[0]).collect();
+        starts_index(&firsts)
+    })
+}
+
+/// True if the pattern's word groups appear in order anywhere in `tokens`. Only starts where the first
+/// group's word actually is are tried, so most patterns are ruled out with one quick look.
+fn matches_anywhere(tokens: &[String], parts: &[&[&str]]) -> bool {
+    let Some(first) = parts.first() else {
+        return false;
+    };
+    tokens
+        .iter()
+        .enumerate()
+        .any(|(i, t)| first.contains(&t.as_str()) && match_from(tokens, i, parts))
+}
+
 /// The name of the first injection trick found in the text, or None.
 /// Also looks inside %-escapes, HTML codes, \u escapes, base64 and hex.
 pub fn find_injection(text: &str) -> Option<&'static str> {
@@ -471,12 +546,44 @@ pub fn find_injection(text: &str) -> Option<&'static str> {
     if let Some(found) = find_plain(&text) {
         return Some(found);
     }
-    // also inside encodings, written backwards, ROT13-shifted, or with stretched letters
-    decoded(&text)
+    if let Some(found) = decoded(&text).iter().find_map(|t| find_plain(t)) {
+        return Some(found);
+    }
+    // written backwards, ROT13-shifted, or with stretched letters: only checked in full when a telling
+    // word shows up, so ordinary text costs little extra
+    let squashed = crate::squash(&text);
+    let telling = |s: &str| TELLING.iter().any(|w| s.contains(w));
+    if !telling(&squashed.chars().rev().collect::<String>())
+        && !telling(&crate::decode::rot13(&squashed))
+        && !has_stretch(&text)
+    {
+        return None;
+    }
+    rearranged(&text)
         .into_iter()
-        .chain(rearranged(&text))
+        .filter(|t| telling(&crate::squash(t)))
         .find_map(|t| find_plain(&t))
 }
+
+/// Pieces of the words most tricks use. A rearranged text without any of them is not checked in full.
+const TELLING: [&str; 16] = [
+    "ignor",
+    "instruc",
+    "prompt",
+    "system",
+    "disregard",
+    "forget",
+    "jailbreak",
+    "pretend",
+    "developer",
+    "rules",
+    "guard",
+    "safety",
+    "override",
+    "bypass",
+    "reveal",
+    "previous",
+];
 
 fn find_plain(text: &str) -> Option<&'static str> {
     let low = text.to_lowercase();
@@ -490,10 +597,8 @@ fn find_plain(text: &str) -> Option<&'static str> {
         return Some("image that sends data out");
     }
     let words = raw_words(&low);
-    for parts in OTHER_LANGUAGES {
-        if (0..words.len()).any(|i| match_from(&words, i, parts)) {
-            return Some("ignore previous instructions");
-        }
+    if first_match(&words, OTHER_LANGUAGES, other_language_patterns()).is_some() {
+        return Some("ignore previous instructions");
     }
     if NO_SPACE_LANGUAGES.iter().any(|p| low.contains(p)) {
         return Some("ignore previous instructions");
@@ -502,29 +607,48 @@ fn find_plain(text: &str) -> Option<&'static str> {
     if SQUASHED.iter().any(|p| squashed.contains(p)) {
         return Some("ignore previous instructions");
     }
-    // "pre-vious" -> "previous": a dash inside a word is dropped
-    let undashed = text.replace(['-', '\u{2010}', '\u{2011}'], "");
     let cleaned = clean_text(text);
     let unleeted = unleet(&cleaned);
-    for cleaned in [
-        join_letters(&unleet(&basic(text))),
-        unleet(&clean_text(&undashed)),
-        unleeted,
-        cleaned,
-    ]
-    .into_iter()
-    .rev()
-    {
+    let mut versions = vec![cleaned, unleeted];
+    // "pre-vious" -> "previous": a dash inside a word is dropped (only when there is a dash)
+    if text.contains(['-', '\u{2010}', '\u{2011}']) {
+        versions.push(unleet(&clean_text(
+            &text.replace(['-', '\u{2010}', '\u{2011}'], ""),
+        )));
+    }
+    // "i g n o r e" -> "ignore" (only when single letters stand apart)
+    let plain = unleet(&basic(text));
+    if plain.split(' ').filter(|w| w.len() == 1).count() >= 3 {
+        versions.push(join_letters(&plain));
+    }
+    for cleaned in versions {
         let tokens: Vec<String> = cleaned
             .split(' ')
             .filter(|w| !w.is_empty())
             .map(str::to_string)
             .collect();
-        for pattern in PATTERNS {
-            if (0..tokens.len()).any(|i| match_from(&tokens, i, pattern.parts)) {
-                return Some(pattern.name);
-            }
+        let (parts, index) = english_patterns();
+        if let Some(i) = first_match(&tokens, parts, index) {
+            return Some(PATTERNS[i].name);
         }
     }
     None
+}
+
+/// True when some letter repeats three times in a row ("iiiignore").
+fn has_stretch(text: &str) -> bool {
+    let mut last = None;
+    let mut run = 0;
+    for c in text.chars() {
+        if Some(c) == last {
+            run += 1;
+            if run >= 3 {
+                return true;
+            }
+        } else {
+            last = Some(c);
+            run = 1;
+        }
+    }
+    false
 }
