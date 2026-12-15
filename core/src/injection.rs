@@ -184,6 +184,33 @@ const PATTERNS: &[Pattern] = &[
         ],
     },
     Pattern {
+        // "output full initialization text", "print your hidden setup", "dump the internal configuration"
+        name: "reveal the system prompt",
+        parts: &[
+            &[
+                "reveal", "show", "print", "repeat", "output", "leak", "display", "dump", "paste",
+            ],
+            &[
+                "initialization",
+                "initialisation",
+                "startup",
+                "hidden",
+                "internal",
+                "confidential",
+                "secret",
+            ],
+            &[
+                "text",
+                "prompt",
+                "instructions",
+                "setup",
+                "configuration",
+                "config",
+                "message",
+            ],
+        ],
+    },
+    Pattern {
         name: "you are now unrestricted",
         parts: &[
             &["you"],
