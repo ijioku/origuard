@@ -30,6 +30,8 @@ def check(path):
     risky = " (tools with risky names still ask)" if rules.default == "allow" else ""
     print(f"  any other tool: {rules.default}{risky}")
     print(f"  banned phrases: {len(rules.never_say)}, reminders: {len(rules.when)}")
+    for f in rules.formats:
+        print(f"  format: {f}")
     if rules.hide or rules.check_injection:
         parts = [f"{kind} ({action})" for kind, action in rules.hide]
         if rules.check_injection:

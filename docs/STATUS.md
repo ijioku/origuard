@@ -2,7 +2,7 @@
 
 A short handoff note: what works, what's next, and how to check it. Update it with every pull request.
 
-## Works today (main, v0.9.0)
+## Works today (main, v0.10.0)
 
 - **Engine:** in Rust (`core/`). Python wrapper (`origuard/`, `bindings/python/`), TypeScript wrapper (`bindings/node/`), and the gatekeeper web server for every other language (`gatekeeper/`).
 - **Orizen rules:**
@@ -11,6 +11,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
   - `when:`: reminders.
   - `default =`: what happens to tools with no rule. Risky names still ask.
   - `protect:`: secrets, emails, phones, cards, personal data, and injection.
+  - `format:`: the reply must be JSON, or have the given headings in order.
   - `test:`: rule tests.
   - The guard ignores the advice lines `do:`, `instead:` and `define:`.
 - **Command:** `origuard check rules.zen` lists mistakes, shows what each rule does, and runs the `test:` lines.
@@ -19,7 +20,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 
 ## Next (roadmap phases)
 
-1. **Phase 1, left:** output-format checks (reply must be JSON or follow a template), then publish the free core.
+1. **Phase 1 is done.** Next: publish the free core to PyPI and npm, once the owner says yes.
 2. **Phase 2:**
    - MCP gatekeeper (the first paid product)
    - signed licence keys

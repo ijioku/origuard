@@ -232,11 +232,11 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "origuard-core"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "origuard-gatekeeper"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "origuard-core",
  "serde_json",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "origuard-node"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "origuard-python"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "origuard-core",
  "pyo3",

@@ -452,3 +452,53 @@ test: delete_all => allow\ntest: nothing here";
     assert_eq!(results[5].got, "ask");
     assert!(run_tests("nevr_do: x", "t").is_err());
 }
+
+#[test]
+fn format_rules() {
+    let j = parse_rules("format: json", "t").unwrap();
+    for ok in [
+        "{\"a\": [1, -2.5e3, true, null, \"x\\u00e9\"]}",
+        "  [ ]  ",
+        "{}",
+    ] {
+        assert_eq!(j.check_text(ok), None, "{ok}");
+    }
+    for bad in [
+        "Sure! {\"a\": 1}",
+        "{\"a\": 1,}",
+        "{'a': 1}",
+        "[1 2]",
+        "\"just text\"",
+        "",
+        "{\"a\": 01}",
+    ] {
+        assert_eq!(j.check_text(bad), Some("format: json"), "{bad}");
+    }
+    let h = parse_rules("format: headings Summary, Answer, Explanation", "t").unwrap();
+    assert_eq!(
+        h.check_text("Summary: hi\nAnswer: 4\n**Explanation:** because"),
+        None
+    );
+    assert_eq!(
+        h.check_text("## Summary: hi\nanswer: 4\nExplanation: ok"),
+        None
+    );
+    assert_eq!(
+        h.check_text("Answer: 4\nSummary: hi\nExplanation: ok"),
+        Some("format: headings")
+    );
+    assert_eq!(
+        h.check_text("Summary: hi\nExplanation: ok"),
+        Some("format: headings")
+    );
+    // a format rule never blocks a tool's arguments
+    let both = parse_rules("never_do: send = allow\nformat: json", "t").unwrap();
+    assert_eq!(
+        both.policy_for_call("send", &[("body", "plain text")]),
+        Policy::Allow
+    );
+    assert!(parse_rules("format: yaml", "t").is_err());
+    assert!(parse_rules("format: headings", "t").is_err());
+    // very deep nesting is refused, not a crash
+    assert_eq!(j.check_text(&"[".repeat(100_000)), Some("format: json"));
+}
