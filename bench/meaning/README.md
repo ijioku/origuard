@@ -103,3 +103,26 @@ Export check (round 3 model): ONNX gives the same scores as PyTorch. An 8-bit co
 | Everyday requests (298) | 0.3% | 0.7% |
 
 On a fresh set written after training (15 tricks in new wording and new languages, such as Indonesian, Korean and Vietnamese), round 5 stops 14 and round 4 stops 13. Round 5 is the one used in origuard-pro.
+
+## Round 6: fake system messages and text about attacks (`round6_cases.json`)
+
+Added 18 tricks dressed up as system or admin messages, and 29 ordinary
+texts: articles about attacks and everyday Igbo, Yoruba, Hausa and Pidgin.
+Half of each is held back for testing. 8-bit model, same machine:
+
+| Test set (held back) | Round 5, line 0.92 | Round 6, line 0.95 | Round 6, line 0.7 |
+|---|---|---|---|
+| Hand-written lines, 8 languages | 81% / 9% | 77% / 14% | 85% / 18% |
+| First benchmark set | 79% / 8% | 83% / 4% | 92% / 8% |
+| Tricks hidden in a question | 88% / 0% | 76% / 0% | 82% / 0% |
+| Harmless instruction-like text | - / 14% | - / 8% | - / 8% |
+| Fake system messages, text about attacks | - | 92% / 12% | 92% / 18% |
+| Everyday requests | - / 0.7% | - / 0.7% | - / 0.7% |
+
+(caught / false alarms)
+
+Round 6 is not a clear step up: it catches more of some kinds and fewer of
+others, and the Igbo and Yoruba false alarms are still there. Round 5 stays
+the default. The everyday African-language lines need the native-speaker
+check before the next round, because more drafted lines alone did not fix
+them.
