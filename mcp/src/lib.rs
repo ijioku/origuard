@@ -132,12 +132,27 @@ impl Guard {
 
     /// Check one line from the AI app.
     pub fn from_client(&self, line: &str) -> FromClient {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            // not JSON: the server will reject it, and it can't be a tool call we could check
-            return FromClient {
-                to_server: Some(line.to_string()),
-                to_client: None,
-            };
+        // Only strict JSON with no repeated keys goes through. A looser reader on the server might accept
+        // what we can't read (NaN, comments, a trailing comma) or pick the other copy of a repeated key,
+        // and then a tool call could run without being checked. So anything else is refused here.
+        let message = match serde_json::from_str::<Value>(line) {
+            Ok(message) if !core::json_has_duplicate_keys(line) => message,
+            _ => {
+                if line.trim().is_empty() {
+                    return FromClient {
+                        to_server: None,
+                        to_client: None,
+                    };
+                }
+                return FromClient {
+                    to_server: None,
+                    to_client: Some(
+                        json!({ "jsonrpc": "2.0", "id": null,
+                            "error": { "code": -32700, "message": "OriGuard refused a message it could not read safely (not strict JSON, or a key appears twice)." } })
+                        .to_string(),
+                    ),
+                };
+            }
         };
         // a batch (a list of messages): check each one
         if let Value::Array(items) = message {
@@ -234,11 +249,18 @@ impl Guard {
     /// Check one line from the server: answers are cleaned for the app; the server's own requests to the
     /// app's AI ("sampling", "elicitation") are checked for tricks, and a tricky one is refused straight back.
     pub fn from_server_full(&self, line: &str) -> FromServer {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return FromServer {
-                to_client: Some(line.to_string()),
-                to_server: None,
-            };
+        // a server line we can't read strictly can't be cleaned (secrets, tricks), so it's dropped
+        let message = match serde_json::from_str::<Value>(line) {
+            Ok(message) if !core::json_has_duplicate_keys(line) => message,
+            _ => {
+                if !line.trim().is_empty() {
+                    eprintln!("origuard-mcp: dropped a server message that was not strict JSON");
+                }
+                return FromServer {
+                    to_client: None,
+                    to_server: None,
+                };
+            }
         };
         let items = match message {
             Value::Array(items) => items,

@@ -1,0 +1,7 @@
+# Secret scanner settings. The red-team tests hold fake keys on purpose, to check that OriGuard hides them.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "fake keys used by the red-team tests"
+paths = ['''tests/test_red_team\.py''']

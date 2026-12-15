@@ -675,3 +675,15 @@ fn protect_meaning_is_read_and_checked() {
     assert_eq!(parse_rules("protect: secrets", "t").unwrap().meaning, None);
     assert!(parse_rules("protect: meaning = allow", "t").is_err());
 }
+
+#[test]
+fn repeated_json_keys_are_found() {
+    use crate::json_has_duplicate_keys as dup;
+    assert!(dup(r#"{"tool":"a","tool":"b"}"#));
+    assert!(dup(r#"{"x":{"amount":1,"amount":2}}"#));
+    assert!(dup(r#"{"tool":"a","t\u006fol":"b"}"#));
+    assert!(dup(r#"[{"a":1},{"b":2,"b":3}]"#));
+    assert!(!dup(r#"{"a":{"a":1},"b":[{"a":2},{"a":3}]}"#));
+    assert!(!dup(r#"{"a":"tool","b":"tool","c":"x,\"y\":{"}"#));
+    assert!(!dup(r#"{"tool":"send_money","args":{"amount":9000}}"#));
+}

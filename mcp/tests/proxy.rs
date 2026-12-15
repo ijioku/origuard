@@ -91,9 +91,31 @@ fn other_messages_pass_through() {
     let g = guard();
     let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
     assert!(g.from_client(line).to_server.is_some());
+    // not strict JSON: refused with an error, never passed on unchecked
+    let refused = g.from_client("not json");
+    assert!(refused.to_server.is_none());
+    assert!(refused.to_client.unwrap().contains("-32700"));
+}
+
+#[test]
+fn loose_json_and_repeated_keys_cannot_sneak_a_tool_call_past() {
+    let g = guard();
+    // NaN is not JSON, but some servers' readers accept it: the call must not reach the server unchecked
+    let nan = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_files","arguments":{"x":NaN}}}"#;
+    assert!(g.from_client(nan).to_server.is_none());
+    // a trailing comma, the same
+    let comma = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_files","arguments":{},}}"#;
+    assert!(g.from_client(comma).to_server.is_none());
+    // the tool name twice: a reader that keeps the first copy would run delete_files
+    let twice = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delete_files","name":"read_file","arguments":{}}}"#;
+    assert!(g.from_client(twice).to_server.is_none());
+    // the same name written with an escape still counts as the same key
+    let escaped = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"delete_files","n\u0061me":"read_file","arguments":{}}}"#;
+    assert!(g.from_client(escaped).to_server.is_none());
+    // a server answer we can't read strictly is dropped rather than passed on uncleaned
     assert_eq!(
-        g.from_client("not json").to_server.as_deref(),
-        Some("not json")
+        g.from_server(r#"{"jsonrpc":"2.0","id":1,"result":{"x":NaN}}"#),
+        ""
     );
 }
 

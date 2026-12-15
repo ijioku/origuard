@@ -16,7 +16,7 @@ Each version also becomes available under the Apache License 2.0 two years after
 
 ## Paid features
 
-Paid features (such as the MCP gatekeeper, model-based checks, the tamper-proof audit log, dashboards and industry rule packs) are not part of the FSL core. They are licensed separately under the OriGuard™ Commercial Licence and switch on with a signed licence key. The core works fully without a key.
+Paid features (such as model-based checks, approvals by phone or chat, the tamper-proof audit log, dashboards and industry rule packs) are not part of the FSL core. They are licensed separately under the OriGuard™ Commercial Licence and switch on with a signed licence key. The core works fully without a key, and that includes the MCP guard's blocking, protection and injection checks.
 
 Some content is blocked in every version, with no key and no setting: sexual content involving minors, sexual images of real people without consent, and instructions for weapons that can kill many people.
 

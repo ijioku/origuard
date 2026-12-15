@@ -257,3 +257,25 @@ fn chunked_bodies_are_refused() {
     assert!(body.contains("block"));
     child.kill().unwrap();
 }
+
+#[test]
+fn a_key_given_twice_is_refused() {
+    // a program that keeps the first copy would run delete_files after the gatekeeper checked read_file
+    let engine = rules();
+    let (status, answer) = origuard_gatekeeper::handle(
+        &engine,
+        "POST",
+        "/check",
+        br#"{"tool":"delete_files","tool":"read_file"}"#,
+    );
+    assert_eq!(status, 400);
+    assert_eq!(answer["policy"], "block");
+    let (status, answer) = origuard_gatekeeper::handle(
+        &engine,
+        "POST",
+        "/check",
+        br#"{"tool":"send_money","args":{"amount":9000,"amount":5}}"#,
+    );
+    assert_eq!(status, 400);
+    assert_eq!(answer["policy"], "block");
+}
