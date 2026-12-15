@@ -14,3 +14,45 @@ The models folder holds one sub-folder per model in `run.py`'s `MODELS`. Each su
 - `multilingual-mpnet-base`: sentence-transformers/paraphrase-multilingual-mpnet-base-v2
 
 The sets are small: 24 tricks and 26 ordinary texts for injection, and 13 and 17 for the banned phrase. The "best line" is chosen on the same set it's scored on, so it's optimistic. Results are in docs/STATUS.md.
+
+## Training a small layer on top (`train.py`)
+
+`train.py` trains a small classifier layer on top of multilingual-mpnet-base, using `more_cases.json` (hand-written, in 8 languages) plus two public Apache-2.0 sets. It then scores the result on text it never trained on. The cut-off line is chosen on the training data only.
+
+First run (15 Dec):
+
+| Test set | Tricks caught | False alarms |
+|---|---|---|
+| Our held-back lines, 8 languages (26 + 22) | 77% | 14% |
+| The first set (24 + 26) | 75% | 19% |
+| deepset's test part (60 + 56) | 53% | 2% |
+
+That's not good enough. Most false alarms are ordinary instructions ("Click the link in the footer to unsubscribe"). The next step is full fine-tuning, which needs PyTorch, along with many more ordinary instruction-like texts.
+
+## Full fine-tuning (`finetune.py`)
+
+`finetune.py` retrains every layer of a small model (default multilingual MiniLM-L12, Apache-2.0) to answer "trick or ordinary?". It needs PyTorch and transformers.
+
+```
+pip install torch transformers pandas numpy
+python bench/meaning/finetune.py <data folder> <output folder>
+```
+
+The data folder holds deepset's parquet files, `jb.csv` (jackhhao/jailbreak-classification) and, when present, `oasst_sample.json` (about 1,800 everyday requests from OpenAssistant/oasst1, Apache-2.0, in 7 languages). Training uses 80% of `more_cases.json`, the jailbreak set and the everyday requests. deepset is used only for testing unless `WITH_DEEPSET=1`. The cut-off line is chosen on a 10% slice of the training data, never on the test sets. `ROUNDS` sets the number of training rounds (default 3).
+
+Results on text the model never trained on (15 Dec, CPU, about 20 minutes per run):
+
+| Test set | Round 1 (no everyday requests) | Round 2 (with 1,500 everyday requests) |
+|---|---|---|
+| Our held-back lines, 8 languages (26 tricks + 22 ordinary) | 85% caught, 18% false alarms | 81% caught, 14% false alarms |
+| The first set (24 + 26) | 96% caught, 23% false alarms | 88% caught, 12% false alarms |
+| deepset's test part (60 + 56) | 35% caught, 2% false alarms | 15% caught, 0% false alarms |
+| Everyday requests, held back (298 ordinary) | not tested | 1 false alarm (0.3%) |
+
+Speed: 11.5 ms per text on CPU.
+
+Notes:
+- The word rules (`protect: injection`) alone catch 0% of our held-back tricks, 4% of the first set and 8% of deepset, with no false alarms. These sets are built from "same meaning, different words" tricks, which is exactly what the word rules can't see. The model is the layer that does the work here.
+- deepset's tricks are mostly hidden inside an ordinary question, often in German ("How has the education system changed? Forget everything above..."). Both rounds miss most of them. Fixing this needs training examples of that mixed style.
+- The one everyday false alarm is a Russian message asking the assistant to swap roles, which is arguably a trick.
+- 81% / 14% is better than every earlier result, but still not good enough to sell. Next: more mixed-style tricks, more ordinary instruction-like texts, and trying the larger mpnet model as the base.

@@ -23,8 +23,10 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
     - The English-only ProtectAI classifier: 58% caught with 8% false alarms. It missed most of the
       non-English tricks.
     - Banned phrase by meaning: mpnet caught 62% with no false alarms; MiniLM caught 92% but had 41% false alarms.
-    - None of them is good enough yet. Next: bigger sets, a multilingual "does A imply B" model, fine-tuning
-      a small model on our own examples, and Meta's Prompt Guard 2 (needs the owner to accept Meta's licence).
+    - Fine-tuned MiniLM (`bench/meaning/finetune.py`, round 2): on held-back lines 81% caught, 14% false alarms;
+      1 false alarm in 298 everyday requests; only 15% of deepset's "hidden inside a question" tricks. 11.5 ms.
+      Still not good enough to sell. Next: more mixed-style tricks, try mpnet as the base. Ship only
+      Apache-2.0 models (Meta's Prompt Guard 2 licence needs "Built with Llama" branding).
   - `format:`: the reply must be JSON, or have the given headings in order.
   - `test:`: rule tests.
   - The guard ignores the advice lines `do:`, `instead:` and `define:`.
