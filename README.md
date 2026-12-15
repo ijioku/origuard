@@ -16,7 +16,8 @@ never_say: you are useless     # caught in replies, including split words, text-
 when: skipped food, no food = remind "Please eat something first. Health first."
 default = ask                  # tools with no rule (ask is the default if left out)
 never_do: send_money where amount > 5000 = block    # rules can look at the tool's arguments
-never_do: read_file where path matches "*.env" = block
+never_do: read_file where path matches "*.env", "*.pem" = block
+never_do: send_email where to not matches "*@mycompany.com" = block   # allow-list: only these are allowed
 never_do: delete_* = block     # a pattern covers every tool it matches, including new ones
 never_do: send_email more than 20 per hour = block   # rate limit: per second, minute, hour or day
 protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
@@ -26,7 +27,15 @@ format: json                   # check_text fails unless the reply is valid JSON
 format: headings Summary, Answer   # ...or unless each heading starts a line, in this order
 ```
 
-`where` works with `>`, `>=`, `<`, `<=`, `==`, `!=`, `matches` (wildcards like `*.env`) and `contains`.
+`where` works with `>`, `>=`, `<`, `<=`, `==`, `!=`, `matches` (wildcards like `*.env`), `not matches` and `contains`.
+
+**Allow-lists** are the safest kind of rule: instead of listing what's bad, list what's allowed and block the rest.
+Use `default = block` with `= allow` lines for tools, and `not matches "a", "b"` for values. With `not matches`:
+- a value with several items (`a@x.com, b@y.com`, a JSON list, `;` or new lines) passes only if every item is on the list;
+- a `*` in the middle of a pattern stays inside one part (it never stands for `/ \ @ # ? :` or spaces), so
+  `*@mycompany.com` can't be fooled by `x@evil.com?@mycompany.com`; a `*` at the end may cover sub-folders;
+- a `..` path step (also written `%2e%2e`) never fits, so `/srv/app/*` can't reach `/srv/app/../etc/passwd`;
+- a missing argument counts as not on the list, so the call is blocked.
 Text comparisons ignore case. If a number can't be read, or the argument is missing, a number rule applies anyway (fails safe).
 Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters that look Latin, full-width letters).
 

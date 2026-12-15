@@ -620,3 +620,48 @@ fn fuzz_never_crashes_and_redaction_always_hides() {
         );
     }
 }
+
+#[test]
+fn allow_lists_only_let_listed_values_through() {
+    let rules = parse_rules(
+        "default = allow\n\
+         never_do: send_email where to not matches \"*@me.com\", '*@partner.org' = block\n\
+         never_do: read_file where path not matches \"/srv/app/*\" = block\n\
+         never_do: open where p matches \"*.env\", \"*.pem\" = block\n",
+        "t",
+    )
+    .unwrap();
+    let send = |to: &str| rules.policy_for_call("send_email", &[("to", to)]);
+    assert_ne!(send("ann@me.com"), Policy::Block);
+    assert_ne!(send("Ann@ME.com, bo@partner.org"), Policy::Block);
+    for bad in [
+        "x@evil.com",
+        "ann@me.com, x@evil.com",
+        "[\"ann@me.com\",\"x@evil.com\"]",
+        "x@evil.com?@me.com",
+        "ann@me.com.evil.com",
+        "",
+    ] {
+        assert_eq!(send(bad), Policy::Block, "{bad}");
+    }
+    let no_args: &[(&str, &str)] = &[];
+    assert_eq!(rules.policy_for_call("send_email", no_args), Policy::Block);
+    let read = |p: &str| rules.policy_for_call("read_file", &[("path", p)]);
+    assert_eq!(read("/srv/app/a/b.json"), Policy::Allow);
+    for bad in [
+        "/srv/app/../x",
+        "/srv/app/%2E%2e/x",
+        "/srv/appx/y",
+        "/etc/passwd",
+    ] {
+        assert_eq!(read(bad), Policy::Block, "{bad}");
+    }
+    let open = |p: &str| rules.policy_for_call("open", &[("p", p)]);
+    assert_eq!(open("/a/key.PEM"), Policy::Block);
+    assert_eq!(open("/a/notes.txt"), Policy::Allow);
+    // a middle "*" stays inside one part; a last "*" may cross folders
+    assert!(allow_list_match("a/b/c", "a/*"));
+    assert!(!allow_list_match("a/b/c", "*/c"));
+    assert!(allow_list_match("b/c", "*/c"));
+    assert!(!allow_list_match("x@y@z", "*@z"));
+}

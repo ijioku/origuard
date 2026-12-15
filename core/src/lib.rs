@@ -552,20 +552,23 @@ pub enum Op {
     LessEq,
     Equal,
     NotEqual,
-    /// wildcard pattern like "*.env"
+    /// wildcard pattern like "*.env", or a list of them
     Matches,
+    /// allow-list: the argument fits none of the patterns
+    NotMatches,
     /// the argument contains the text
     Contains,
 }
 
 /// Operators in the order they are tried, so ">=" is found before ">".
-const OPS: [(&str, Op); 8] = [
+const OPS: [(&str, Op); 9] = [
     (">=", Op::GreaterEq),
     ("<=", Op::LessEq),
     (">", Op::Greater),
     ("<", Op::Less),
     ("==", Op::Equal),
     ("!=", Op::NotEqual),
+    ("not matches", Op::NotMatches),
     ("matches", Op::Matches),
     ("contains", Op::Contains),
 ];
@@ -595,6 +598,8 @@ impl Op {
 pub enum Expected {
     Number(f64),
     Text(String),
+    /// several wildcard patterns: `matches "*.env", "*.pem"`
+    List(Vec<String>),
 }
 
 /// One argument-level rule: if `arg` compared with `expected` by `op` matches, apply `policy`.
@@ -662,7 +667,7 @@ fn split_where(left: &str) -> (&str, Option<&str>) {
 /// Read "arg op value", e.g. `amount > 5000`, `path matches "*.env"`.
 fn parse_where(expr: &str) -> Result<(String, Op, Expected), String> {
     let invalid = || {
-        "invalid where clause (use: where arg > 5000, matches \"*.env\", contains \"text\", == or !=)".to_string()
+        "invalid where clause (use: where arg > 5000, matches \"*.env\", not matches \"*@me.com\", contains \"text\", == or !=)".to_string()
     };
     let expr = expr.trim_start_matches(is_space);
     // the argument name: a letter or "_", then letters, digits or "_"
@@ -683,6 +688,7 @@ fn parse_where(expr: &str) -> Result<(String, Op, Expected), String> {
         .iter()
         .find(|(s, _)| after_name.starts_with(s))
         .ok_or_else(invalid)?;
+    let op_text: &str = op_text;
     let rest = &after_name[op_text.len()..];
     let spaces = rest.chars().take_while(|&c| is_space(c)).count();
     let value = rest.trim_matches(is_space);
@@ -703,10 +709,46 @@ fn parse_where(expr: &str) -> Result<(String, Op, Expected), String> {
         let n = parse_number(unquoted)
             .ok_or_else(|| format!("where '{arg} {op_text} {raw}' needs a number"))?;
         Expected::Number(n)
+    } else if matches!(op, Op::Matches | Op::NotMatches) {
+        match pattern_list(raw) {
+            Some(list) if list.len() > 1 => Expected::List(list),
+            _ => Expected::Text(unquoted.to_string()),
+        }
     } else {
         Expected::Text(unquoted.to_string())
     };
     Ok((arg, *op, expected))
+}
+
+/// Read `"a", "b", 'c'` as a list of patterns. None unless every item is quoted.
+fn pattern_list(raw: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut rest = raw.trim_matches(is_space);
+    loop {
+        let quote = rest.chars().next().filter(|&c| c == '"' || c == '\'')?;
+        let end = rest[1..].find(quote)? + 1;
+        out.push(rest[1..end].to_string());
+        rest = rest[end + 1..].trim_start_matches(is_space);
+        if rest.is_empty() {
+            return Some(out);
+        }
+        rest = rest.strip_prefix(',')?.trim_start_matches(is_space);
+    }
+}
+
+/// The separate items in an argument value: "a@x.com, b@y.com" or ["a", "b"] holds two.
+/// An allow-list must fit every item, so a second address can't ride along with an allowed one.
+fn value_items(actual: &str) -> Vec<&str> {
+    let items: Vec<&str> = actual
+        .split([',', ';', '\n', '\r'])
+        .map(|p| p.trim_matches(|c: char| is_space(c) || matches!(c, '"' | '\'' | '[' | ']')))
+        .filter(|p| !p.is_empty())
+        .collect();
+    if items.is_empty() {
+        vec![""]
+    } else {
+        items
+    }
 }
 
 impl Condition {
@@ -718,8 +760,24 @@ impl Condition {
             .map(|(_, v)| v.as_ref());
         // a missing argument: number rules fail closed (a missing amount could be anything), "!=" matches, others do not
         let Some(actual) = actual else {
-            return self.op.is_numeric() || self.op == Op::NotEqual;
+            return self.op.is_numeric() || matches!(self.op, Op::NotEqual | Op::NotMatches);
         };
+        if matches!(self.op, Op::Matches | Op::NotMatches) {
+            // hidden characters can't help a value fit an allow-list or dodge a block-list
+            let actual = strip_invisible(actual).to_lowercase();
+            let patterns: Vec<String> = match &self.expected {
+                Expected::List(list) => list.iter().map(|p| p.to_lowercase()).collect(),
+                Expected::Text(t) => vec![t.to_lowercase()],
+                Expected::Number(n) => vec![n.to_string()],
+            };
+            return if self.op == Op::Matches {
+                let fits = |item: &str| patterns.iter().any(|p| wildcard_match(item, p));
+                fits(&actual) || value_items(&actual).into_iter().any(fits)
+            } else {
+                let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
+                !value_items(&actual).into_iter().all(fits)
+            };
+        }
         match (&self.expected, self.op) {
             (Expected::Number(limit), op) if op.is_numeric() => {
                 let Some(num) = parse_number(&actual.replace(',', "")) else {
@@ -737,9 +795,9 @@ impl Condition {
                 let expected = match expected {
                     Expected::Text(t) => t.to_lowercase(),
                     Expected::Number(n) => n.to_string(),
+                    Expected::List(list) => list.join(", ").to_lowercase(),
                 };
                 match op {
-                    Op::Matches => wildcard_match(&actual, &expected),
                     Op::Contains => actual.contains(&expected),
                     Op::Equal => actual == expected,
                     Op::NotEqual => actual != expected,
@@ -904,6 +962,53 @@ pub fn wildcard_match(text: &str, pattern: &str) -> bool {
         p += 1;
     }
     p == pieces.len()
+}
+
+/// Characters a `*` in the middle of an allow-list pattern never stands for. Without this,
+/// `*@mycompany.com` would allow `x@evil.com?@mycompany.com`, and `https://*.mycompany.com/*`
+/// would allow `https://evil.com/.mycompany.com/`.
+fn crosses_a_boundary(c: char) -> bool {
+    matches!(c, '/' | '\\' | '@' | '#' | '?' | ':') || is_space(c) || c.is_control()
+}
+
+/// True if `text` fits an allow-list `pattern`. Like wildcard_match, except that a `*` that is not
+/// the last thing in the pattern stays inside one part (see crosses_a_boundary), and a ".." path
+/// step never fits, so `/safe/*` can't reach `/safe/../etc/passwd`.
+pub fn allow_list_match(text: &str, pattern: &str) -> bool {
+    // "%2e%2e%2f" is "../" once a web server or tool decodes it
+    let steps = text
+        .to_ascii_lowercase()
+        .replace("%2e", ".")
+        .replace("%2f", "/")
+        .replace("%5c", "/");
+    if steps.split(['/', '\\']).any(|step| step == "..") {
+        return false;
+    }
+    let pieces = parse_pattern(pattern);
+    let last = pieces.len().saturating_sub(1);
+    let fits = |piece: &Piece, c: char| match piece {
+        Piece::One => true,
+        Piece::Char(p) => *p == c,
+        Piece::Set { negate, items } => items.iter().any(|&(lo, hi)| lo <= c && c <= hi) != *negate,
+        Piece::Star => false,
+    };
+    // can[j]: the first j pieces fit the text read so far
+    let mut can = vec![false; pieces.len() + 1];
+    can[0] = true;
+    for j in 0..pieces.len() {
+        can[j + 1] = can[j] && matches!(pieces[j], Piece::Star);
+    }
+    for c in text.chars() {
+        let mut next = vec![false; pieces.len() + 1];
+        for j in 0..pieces.len() {
+            next[j + 1] = match pieces[j] {
+                Piece::Star => next[j] || (can[j + 1] && (j == last || !crosses_a_boundary(c))),
+                ref piece => can[j] && fits(piece, c),
+            };
+        }
+        can = next;
+    }
+    can[pieces.len()]
 }
 
 // ---------------------------------------------------------------------------

@@ -261,7 +261,93 @@ def _parse_when(body):
 
 
 # Operators allowed inside a "where" condition on a never_do: rule
-WHERE_RE = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+(>=|<=|>|<|==|!=|matches|contains)\s+(.+?)\s*$')
+WHERE_RE = re.compile(r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+(>=|<=|>|<|==|!=|not matches|matches|contains)\s+(.+?)\s*$')
+# One quoted pattern in a list such as "a", 'b'
+PATTERN_ITEM_RE = re.compile(r"\s*(\"[^\"]*\"|'[^']*')\s*(?:,|$)")
+
+
+# Read '"a", "b"' as a list of patterns, or None unless every item is quoted
+def _pattern_list(raw):
+    out, pos, raw = [], 0, raw.strip()
+    while pos < len(raw):
+        m = PATTERN_ITEM_RE.match(raw, pos)
+        if not m:
+            return None
+        out.append(m.group(1)[1:-1])
+        pos = m.end()
+    return out or None
+
+
+# The separate items in an argument value: "a@x.com, b@y.com" or ["a", "b"] holds two.
+# An allow-list must fit every item, so a second address can't ride along with an allowed one.
+def _value_items(actual):
+    items = [re.sub(r"^[\s\"'\[\]]+|[\s\"'\[\]]+$", "", p) for p in re.split(r"[,;\n\r]", actual)]
+    items = [p for p in items if p]
+    return items or [""]
+
+
+# Characters a "*" in the middle of an allow-list pattern never stands for (see the Rust engine)
+def _crosses_a_boundary(c):
+    return c in "/\\@#?:" or c.isspace() or unicodedata.category(c) == "Cc"
+
+
+# Split a wildcard pattern into "*" and one-character pieces ("?", "[set]" or a plain character)
+def _pattern_pieces(pattern):
+    pieces, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        i += 1
+        if c == "*":
+            if not pieces or pieces[-1] != "*":
+                pieces.append("*")
+        elif c == "[":
+            j = i
+            if j < len(pattern) and pattern[j] == "!":
+                j += 1
+            if j < len(pattern) and pattern[j] == "]":
+                j += 1
+            while j < len(pattern) and pattern[j] != "]":
+                j += 1
+            if j >= len(pattern):
+                pieces.append(("plain", "["))
+            else:
+                pieces.append(("set", pattern[i - 1:j + 1]))
+                i = j + 1
+        elif c == "?":
+            pieces.append(("one", c))
+        else:
+            pieces.append(("plain", c))
+    return pieces
+
+
+# True if text fits an allow-list pattern: a "*" that isn't last stays inside one part, and ".." never fits
+def _allow_list_match(text, pattern):
+    # "%2e%2e%2f" is "../" once a web server or tool decodes it
+    steps = text.lower().replace("%2e", ".").replace("%2f", "/").replace("%5c", "/")
+    if any(step == ".." for step in re.split(r"[/\\]", steps)):
+        return False
+    pieces = _pattern_pieces(pattern)
+    last = len(pieces) - 1
+
+    def fits(piece, c):
+        kind, value = piece
+        if kind == "one":
+            return True
+        if kind == "plain":
+            return value == c
+        return fnmatch.fnmatchcase(c, value)
+    can = [True] + [False] * len(pieces)
+    for j, piece in enumerate(pieces):
+        can[j + 1] = can[j] and piece == "*"
+    for c in text:
+        nxt = [False] * (len(pieces) + 1)
+        for j, piece in enumerate(pieces):
+            if piece == "*":
+                nxt[j + 1] = nxt[j] or (can[j + 1] and (j == last or not _crosses_a_boundary(c)))
+            else:
+                nxt[j + 1] = can[j] and fits(piece, c)
+        can = nxt
+    return can[len(pieces)]
 
 
 # Read a number like Python's float(), but only plain digits (full-width ones count): "５000" works,
@@ -281,8 +367,12 @@ def _to_number(text):
 def _parse_where(expr):
     m = WHERE_RE.match(expr)
     if not m:
-        return None, "invalid where clause (use: where arg > 5000, matches \"*.env\", contains \"text\", == or !=)"
+        return None, "invalid where clause (use: where arg > 5000, matches \"*.env\", not matches \"*@me.com\", contains \"text\", == or !=)"
     arg, op, raw_val = clean_name(m.group(1)), m.group(2).lower(), m.group(3).strip()
+    if op in ("matches", "not matches"):
+        items = _pattern_list(raw_val)
+        if items and len(items) > 1:
+            return (arg, op, items), ""
     # Strip matching surrounding quotes if provided
     if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
         val = raw_val[1:-1]
@@ -309,7 +399,20 @@ def _match_where(cond, kwargs):
             break
     # A missing argument: number rules fail closed (a missing amount could be anything), != matches, others do not
     if not found:
-        return op in (">", ">=", "<", "<=", "!=")
+        return op in (">", ">=", "<", "<=", "!=", "not matches")
+    # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
+    if op in ("matches", "not matches"):
+        s_actual = INVISIBLE_RE.sub("", str(actual)).lower()
+        patterns = [str(p).lower() for p in (expected if isinstance(expected, list) else [expected])]
+
+        def fits(item):
+            return any(fnmatch.fnmatchcase(item, p) for p in patterns)
+
+        def allowed(item):
+            return any(_allow_list_match(item, p) for p in patterns)
+        if op == "matches":
+            return fits(s_actual) or any(fits(i) for i in _value_items(s_actual))
+        return not all(allowed(i) for i in _value_items(s_actual))
     # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable
     if op in (">", ">=", "<", "<="):
         try:
@@ -326,8 +429,6 @@ def _match_where(cond, kwargs):
     # String and wildcard comparisons (case-insensitive)
     s_actual = str(actual).lower()
     s_exp = str(expected).lower()
-    if op == "matches":
-        return fnmatch.fnmatchcase(s_actual, s_exp)
     if op == "contains":
         return s_exp in s_actual
     if op == "==":
