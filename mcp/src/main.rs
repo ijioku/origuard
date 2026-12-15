@@ -5,8 +5,8 @@
 //! The app then talks to the server through OriGuard, which checks every tool call.
 
 use origuard_core as core;
-use origuard_mcp::Guard;
-use std::io::{BufRead, BufReader, Write};
+use origuard_mcp::{read_line_capped, Guard, MAX_LINE};
+use std::io::{BufReader, Write};
 use std::process::{exit, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -49,30 +49,64 @@ fn main() {
             eprintln!("[ORIGUARD] cannot start {}: {e}", server[0]);
             exit(1);
         });
-    let mut to_server = child.stdin.take().expect("server input");
+    // both directions can write to either side, one whole line at a time
+    let to_server = Arc::new(Mutex::new(Some(child.stdin.take().expect("server input"))));
     let from_server = child.stdout.take().expect("server output");
-    // both directions write to the app, one whole line at a time
     let to_client = Arc::new(Mutex::new(std::io::stdout()));
+    let send = |out: &Arc<Mutex<Option<std::process::ChildStdin>>>, line: &str| -> bool {
+        let Ok(mut out) = out.lock() else {
+            return false;
+        };
+        match out.as_mut() {
+            Some(pipe) => writeln!(pipe, "{line}").and_then(|_| pipe.flush()).is_ok(),
+            None => false,
+        }
+    };
 
-    // server -> app: clean each answer
-    let (g, out) = (Arc::clone(&guard), Arc::clone(&to_client));
+    // server -> app: clean each answer; refuse tricky requests from the server
+    let (g, out, back) = (
+        Arc::clone(&guard),
+        Arc::clone(&to_client),
+        Arc::clone(&to_server),
+    );
     let server_side = thread::spawn(move || {
-        for line in BufReader::new(from_server).lines() {
-            let Ok(line) = line else { break };
-            let cleaned = g.from_server(&line);
-            let Ok(mut out) = out.lock() else { break };
-            if writeln!(out, "{cleaned}")
-                .and_then(|_| out.flush())
-                .is_err()
-            {
-                break;
+        let mut reader = BufReader::new(from_server);
+        loop {
+            let line = match read_line_capped(&mut reader, MAX_LINE) {
+                Ok(Some(Ok(line))) => line,
+                Ok(Some(Err(n))) => {
+                    eprintln!("[ORIGUARD] dropped a {n}-byte message from the server (too long)");
+                    continue;
+                }
+                _ => break,
+            };
+            let checked = g.from_server_full(&line);
+            if let Some(answer) = checked.to_server {
+                let _ = send(&back, &answer);
+            }
+            if let Some(cleaned) = checked.to_client {
+                let Ok(mut out) = out.lock() else { break };
+                if writeln!(out, "{cleaned}")
+                    .and_then(|_| out.flush())
+                    .is_err()
+                {
+                    break;
+                }
             }
         }
     });
 
     // app -> server: check each message
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
+    let mut reader = std::io::stdin().lock();
+    loop {
+        let line = match read_line_capped(&mut reader, MAX_LINE) {
+            Ok(Some(Ok(line))) => line,
+            Ok(Some(Err(n))) => {
+                eprintln!("[ORIGUARD] dropped a {n}-byte message from the app (too long)");
+                continue;
+            }
+            _ => break,
+        };
         let checked = guard.from_client(&line);
         if let Some(answer) = checked.to_client {
             if let Ok(mut out) = to_client.lock() {
@@ -80,16 +114,16 @@ fn main() {
             }
         }
         if let Some(message) = checked.to_server {
-            if writeln!(to_server, "{message}")
-                .and_then(|_| to_server.flush())
-                .is_err()
-            {
+            if !send(&to_server, &message) {
                 break;
             }
         }
     }
-    // the app hung up: close the server's input so it can finish, then pass on its exit code
-    drop(to_server);
+    // close the server's input so it can finish
+    if let Ok(mut pipe) = to_server.lock() {
+        pipe.take();
+    }
+    // then pass on its exit code
     let _ = server_side.join();
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
     exit(code);

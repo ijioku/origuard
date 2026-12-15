@@ -179,6 +179,9 @@ In the app's MCP settings, put `origuard-mcp` in front of the server's usual com
   or a prompt-injection trick is held back.
 - The server receives the message exactly as OriGuard checked it, so tricks like a repeated `"method"` key can't
   show the guard one thing and the server another.
+- Requests the server sends to the app's AI ("sampling", "elicitation") are checked too: secrets are hidden,
+  and one with a prompt-injection trick or a banned phrase is refused.
+- Messages longer than 64 MiB are dropped without being read into memory.
 - Broken rules stop it from starting, so the server never runs unguarded.
 
 ## Run

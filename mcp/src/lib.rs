@@ -29,6 +29,64 @@ pub struct FromClient {
     pub to_client: Option<String>,
 }
 
+/// What to do with one line from the server.
+#[derive(Debug, PartialEq)]
+pub struct FromServer {
+    /// the line to pass on to the AI app, if any
+    pub to_client: Option<String>,
+    /// an answer to send straight back to the server, if any (for refused requests)
+    pub to_server: Option<String>,
+}
+
+/// Requests a server can send to the app, which put text in front of the app's AI.
+const SERVER_REQUESTS: [&str; 2] = ["sampling/createMessage", "elicitation/create"];
+
+/// Longest line read from either side (64 MiB). Longer lines are dropped, not read into memory.
+pub const MAX_LINE: usize = 64 * 1024 * 1024;
+
+/// Read one line of at most `max` bytes. Ok(None) at the end; Ok(Some(Err(n))) for a line that was too long
+/// (it is skipped over without being kept).
+pub fn read_line_capped<R: std::io::BufRead>(
+    reader: &mut R,
+    max: usize,
+) -> std::io::Result<Option<Result<String, usize>>> {
+    let mut line: Vec<u8> = Vec::new();
+    let mut seen = 0usize;
+    let mut too_long = false;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            if seen == 0 {
+                return Ok(None);
+            }
+            break;
+        }
+        let (part, done) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (&buf[..i], i + 1),
+            None => (buf, buf.len()),
+        };
+        seen += part.len();
+        if seen > max {
+            too_long = true;
+            line.clear();
+        } else if !too_long {
+            line.extend_from_slice(part);
+        }
+        let ended = done > part.len();
+        reader.consume(done);
+        if ended {
+            break;
+        }
+    }
+    if too_long {
+        return Ok(Some(Err(seen)));
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    Ok(Some(Ok(String::from_utf8_lossy(&line).into_owned())))
+}
+
 /// The guard: the rules, plus the tool calls that are waiting for the server's answer.
 pub struct Guard {
     pub engine: core::Engine,
@@ -170,16 +228,78 @@ impl Guard {
 
     /// Clean one line from the server before the AI app sees it.
     pub fn from_server(&self, line: &str) -> String {
+        self.from_server_full(line).to_client.unwrap_or_default()
+    }
+
+    /// Check one line from the server: answers are cleaned for the app; the server's own requests to the
+    /// app's AI ("sampling", "elicitation") are checked for tricks, and a tricky one is refused straight back.
+    pub fn from_server_full(&self, line: &str) -> FromServer {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return line.to_string();
+            return FromServer {
+                to_client: Some(line.to_string()),
+                to_server: None,
+            };
         };
-        let out = match message {
-            Value::Array(items) => {
-                Value::Array(items.into_iter().map(|m| self.clean_message(m)).collect())
+        let items = match message {
+            Value::Array(items) => items,
+            single => {
+                let (c, s) = self.server_message(single);
+                return FromServer {
+                    to_client: c.map(|m| m.to_string()),
+                    to_server: s.map(|m| m.to_string()),
+                };
             }
-            single => self.clean_message(single),
         };
-        out.to_string()
+        let (mut to_client, mut to_server) = (Vec::new(), Vec::new());
+        for item in items {
+            let (c, s) = self.server_message(item);
+            to_client.extend(c);
+            to_server.extend(s);
+        }
+        FromServer {
+            to_client: (!to_client.is_empty()).then(|| Value::Array(to_client).to_string()),
+            to_server: (!to_server.is_empty()).then(|| Value::Array(to_server).to_string()),
+        }
+    }
+
+    /// One message from the server: (for the app, answer back to the server).
+    fn server_message(&self, mut message: Value) -> (Option<Value>, Option<Value>) {
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let id = message.get("id").cloned();
+        if !SERVER_REQUESTS.contains(&method.as_str()) {
+            return (Some(self.clean_message(message)), None);
+        }
+        let rules = &self.engine.rules;
+        let mut problem: Option<String> = None;
+        if let Some(params) = message.get_mut("params") {
+            clean_strings(params, &mut |text: &mut String| {
+                let (hidden, _) = rules.redact(text);
+                *text = hidden;
+                if problem.is_none() {
+                    if let Some(trick) = rules.check_input(text) {
+                        problem =
+                            Some(format!("it looked like a prompt-injection trick ({trick})"));
+                    } else if let Some(found) = rules.check_said(text) {
+                        problem = Some(format!("it contained something the rules ban ({found})"));
+                    }
+                }
+            });
+        }
+        match (problem, id) {
+            (Some(why), Some(id)) => {
+                eprintln!("[ORIGUARD] refused a {method} request from the server: {why}");
+                let refusal = json!({ "jsonrpc": "2.0", "id": id,
+                    "error": { "code": -32600, "message": format!("OriGuard refused this request: {why}.") } });
+                (None, Some(refusal))
+            }
+            // a tricky request with no id can't be answered: drop it
+            (Some(_), None) => (None, None),
+            (None, _) => (Some(message), None),
+        }
     }
 
     /// Clean one answer to a tool call: hide protected data, hold back banned or tricky text.
