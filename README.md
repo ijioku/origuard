@@ -155,12 +155,42 @@ GET  /health                                                       ->  {"ok": tr
 - Broken rules stop it from starting. Treat any error answer, or no answer, as `block`.
 - Each connection runs on its own thread with time limits (5 seconds per read, 10 per request, 64 at once), so one slow or stuck client can't hold up the others.
 
+## Use with MCP apps (Claude Desktop, Cursor and others)
+
+`origuard-mcp` sits between an AI app and any MCP server. The app talks to the server through it, so every tool
+call is checked against your rules first.
+
+```
+cargo build --release -p origuard-mcp
+```
+
+In the app's MCP settings, put `origuard-mcp` in front of the server's usual command:
+
+```json
+{
+  "command": "origuard-mcp",
+  "args": ["rules.zen", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/my/folder"]
+}
+```
+
+- A blocked call never reaches the server. The AI gets a plain reason back instead.
+- A call the rules say to `ask` about is stopped for now, because this connection can't reach a person yet.
+- Tool results are cleaned before the AI sees them: `protect:` data is hidden, and a result with a banned phrase
+  or a prompt-injection trick is held back.
+- The server receives the message exactly as OriGuard checked it, so tricks like a repeated `"method"` key can't
+  show the guard one thing and the server another.
+- Requests the server sends to the app's AI ("sampling", "elicitation") are checked too: secrets are hidden,
+  and one with a prompt-injection trick or a banned phrase is refused.
+- Messages longer than 64 MiB are dropped without being read into memory.
+- Broken rules stop it from starting, so the server never runs unguarded.
+
 ## Run
 
 ```
+python examples/proof.py
 python demo.py
 python -m unittest -v
-cargo test -p origuard-core -p origuard-gatekeeper
+cargo test -p origuard-core -p origuard-gatekeeper -p origuard-mcp
 ```
 
 ## Limits (prototype)

@@ -10,6 +10,8 @@
 //! The rules here behave exactly like OriGuard's original Python engine.
 
 pub mod checks;
+pub mod decode;
+pub use decode::{decoded, is_invisible, rearranged, squeezed, strip_invisible};
 pub mod format;
 pub use format::Format;
 pub mod injection;
@@ -92,7 +94,9 @@ pub struct Prepared {
     unleet: Vec<Vec<String>>,
     /// letters-only form, only for phrases of 2+ words
     squashed: Vec<Option<String>>,
-    /// first word -> phrase numbers, for both forms
+    /// which banned phrase each entry comes from (each phrase is also kept backwards and ROT13-shifted)
+    origin: Vec<usize>,
+    /// first word -> entry numbers, for both forms
     by_first: std::collections::HashMap<String, Vec<usize>>,
     by_first_unleet: std::collections::HashMap<String, Vec<usize>>,
 }
@@ -206,13 +210,27 @@ pub(crate) fn unleet(text: &str) -> String {
         .collect()
 }
 
-/// Make a tool name easy to compare: lowercase, runs of spaces become "_".
-/// " Send Email " -> "send_email"
+/// Make a tool name easy to compare: lowercase, plain letters for lookalikes, invisible characters gone,
+/// and spaces, "-", "." and "/" (and the start of each word in camelCase) become "_".
+/// " Send Email " -> "send_email", "deleteFiles" -> "delete_files", "delete-files" -> "delete_files"
 pub fn clean_name(name: &str) -> String {
+    let visible: String = name.chars().filter(|&c| !is_invisible(c)).collect();
+    // "deleteFiles" -> "delete Files": a capital right after a small letter or digit starts a new word
+    let mut split = String::with_capacity(visible.len() + 4);
+    let mut prev: Option<char> = None;
+    for c in strip(&visible).chars() {
+        if c.is_ascii_uppercase()
+            && prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+        {
+            split.push(' ');
+        }
+        split.push(c);
+        prev = Some(c);
+    }
     let mut out = String::new();
     let mut in_space = false;
-    for c in strip(name).to_lowercase().chars() {
-        if is_space(c) {
+    for c in fold(&split).chars() {
+        if is_space(c) || c == '-' || c == '.' || c == '/' {
             if !in_space {
                 out.push('_');
             }
@@ -281,7 +299,7 @@ fn fold_char(c: char) -> char {
 }
 
 /// Basic cleanup: lowercase, plain letters, expand short forms, letters and numbers only, one space between words.
-fn basic(text: &str) -> String {
+pub(crate) fn basic(text: &str) -> String {
     let mut low = fold(text).replace('\u{2019}', "'");
     for (short, full) in [
         ("'re", " are"),
@@ -294,6 +312,9 @@ fn basic(text: &str) -> String {
     let mut out = String::with_capacity(low.len());
     let mut pending_space = false;
     for c in low.chars() {
+        if is_invisible(c) {
+            continue;
+        }
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
             if pending_space && !out.is_empty() {
                 out.push(' ');
@@ -324,6 +345,21 @@ fn text_speak(word: &str) -> Option<&'static str> {
         "wasnt" => "was not",
         _ => return None,
     })
+}
+
+/// A banned phrase as written, backwards and ROT13-shifted (each cleaned), without repeats, so a reply written
+/// backwards or ROT13-shifted is caught in the same single pass.
+fn phrase_forms(phrase: &str) -> Vec<String> {
+    let mut forms = vec![phrase.to_string()];
+    for f in [
+        clean_text(&phrase.chars().rev().collect::<String>()),
+        clean_text(&decode::rot13(phrase)),
+    ] {
+        if !f.is_empty() && !forms.contains(&f) {
+            forms.push(f);
+        }
+    }
+    forms
 }
 
 /// Make text easy to compare: basic cleanup, then text-speak back into full words.
@@ -602,7 +638,8 @@ pub fn parse_number(text: &str) -> Option<f64> {
     if t.is_empty() || !t.is_ascii() {
         return None;
     }
-    t.parse::<f64>().ok()
+    // "nan" and "inf" are not amounts: treating them as unreadable makes the rule apply (fail closed)
+    t.parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
 /// Split "tool where cond" on the first whole word "where" (any case). Returns (tool part, condition part).
@@ -1173,6 +1210,32 @@ pub const RISKY_VERBS: [&str; 31] = [
     "reboot",
 ];
 
+/// Verbs that all mean "destroy something". A rule like `never_do: delete_* = block` also covers tools
+/// named with any of them ("remove_files", "files_delete") or glued on ("deletefiles"), so a renamed
+/// tool can't slip past it.
+pub const DESTROY_VERBS: [&str; 11] = [
+    "delete", "remove", "drop", "destroy", "erase", "wipe", "purge", "truncate", "unlink", "rm",
+    "del",
+];
+
+/// True if `pattern` is "<destroy verb>_*" (or "<destroy verb>*") and the tool name destroys something.
+pub fn destroy_family_match(name: &str, pattern: &str) -> bool {
+    let Some(stem) = pattern
+        .strip_suffix("_*")
+        .or_else(|| pattern.strip_suffix('*'))
+    else {
+        return false;
+    };
+    if !DESTROY_VERBS.contains(&stem) {
+        return false;
+    }
+    name.split('_').any(|w| DESTROY_VERBS.contains(&w))
+        || (!name.contains('_')
+            && DESTROY_VERBS
+                .iter()
+                .any(|v| v.len() >= 4 && name.len() > v.len() && name.starts_with(v)))
+}
+
 /// True if a tool name holds a risky verb as one of its words: "send_email", "sendEmail", "delete-files", "Deleting".
 /// Words are split at anything that is not an ASCII letter or digit, and where a small letter meets a capital.
 pub fn is_risky(tool: &str) -> bool {
@@ -1216,17 +1279,20 @@ impl Rules {
             ..Default::default()
         };
         for (i, phrase) in self.never_say.iter().enumerate() {
-            let plain: Vec<String> = phrase.split(' ').map(str::to_string).collect();
-            let unleeted: Vec<String> = plain.iter().map(|w| unleet(w)).collect();
-            p.by_first.entry(plain[0].clone()).or_default().push(i);
-            p.by_first_unleet
-                .entry(unleeted[0].clone())
-                .or_default()
-                .push(i);
-            p.squashed
-                .push(phrase.contains(' ').then(|| squash(phrase)));
-            p.plain.push(plain);
-            p.unleet.push(unleeted);
+            for form in phrase_forms(phrase) {
+                let e = p.origin.len();
+                let plain: Vec<String> = form.split(' ').map(str::to_string).collect();
+                let unleeted: Vec<String> = plain.iter().map(|w| unleet(w)).collect();
+                p.by_first.entry(plain[0].clone()).or_default().push(e);
+                p.by_first_unleet
+                    .entry(unleeted[0].clone())
+                    .or_default()
+                    .push(e);
+                p.squashed.push(form.contains(' ').then(|| squash(&form)));
+                p.plain.push(plain);
+                p.unleet.push(unleeted);
+                p.origin.push(i);
+            }
         }
         self.prepared = p;
     }
@@ -1242,7 +1308,12 @@ impl Rules {
         let from_patterns = self
             .tools
             .iter()
-            .filter(|(t, _)| is_pattern(t) && wildcard_match(&name, t))
+            // a "destroy" family match only ever makes things stricter, never allows anything
+            .filter(|(t, p)| {
+                is_pattern(t)
+                    && (wildcard_match(&name, t)
+                        || (*p != Policy::Allow && destroy_family_match(&name, t)))
+            })
             .map(|(_, p)| *p)
             .max();
         match from_patterns {
@@ -1263,10 +1334,17 @@ impl Rules {
         let name = clean_name(tool);
         let mut policy = self.policy_for(tool);
         // a banned phrase (or a `protect: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
-        if args
-            .iter()
-            .any(|(_, v)| self.check_said(v.as_ref()).is_some())
-        {
+        // ...also when it is split over several arguments ("our secret" + "launch date"). All the values are
+        // checked together in one pass: anything one value holds, the joined text holds too.
+        let said = match args {
+            [] => None,
+            [(_, v)] => self.check_said(v.as_ref()),
+            _ => {
+                let joined: Vec<&str> = args.iter().map(|(_, v)| v.as_ref()).collect();
+                self.check_said(&joined.join(" "))
+            }
+        };
+        if said.is_some() {
             return Policy::Block;
         }
         for (key, list) in &self.conditions {
@@ -1296,9 +1374,19 @@ impl Rules {
     }
 
     /// Banned phrases and `protect: ... = block` data: what the AI must never say, in a reply or a tool argument.
-    fn check_said(&self, text: &str) -> Option<&str> {
+    pub fn check_said(&self, text: &str) -> Option<&str> {
+        let text: &str = &strip_invisible(text);
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
+        }
+        // the same text with %-escapes, HTML codes, \u escapes, base64 or hex undone,
+        // written backwards, ROT13-shifted, or with stretched letters ("seeecret") squeezed
+        if !self.never_say.is_empty() {
+            for plain in decoded(text).into_iter().chain(squeezed(text)) {
+                if let Some(phrase) = self.check_phrases(&plain) {
+                    return Some(phrase);
+                }
+            }
         }
         let blocking: Vec<Kind> = self
             .hide
@@ -1317,9 +1405,10 @@ impl Rules {
     }
 
     /// Hide every `protect:` data kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
+    /// Invisible characters are removed first, so they can't break a key or an address in two.
     pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
-        let (out, found) = sensitive::redact(text, &kinds);
+        let (out, found) = sensitive::redact(&strip_invisible(text), &kinds);
         (out, found.into_iter().map(Kind::as_str).collect())
     }
 
@@ -1354,9 +1443,9 @@ impl Rules {
         ] {
             for start in 0..tokens.len() {
                 if let Some(list) = index.get(tokens[start]) {
-                    for &i in list {
-                        if i < best && words_at(tokens, start, &forms[i]) {
-                            best = i;
+                    for &e in list {
+                        if p.origin[e] < best && words_at(tokens, start, &forms[e]) {
+                            best = p.origin[e];
                         }
                     }
                 }
@@ -1364,9 +1453,12 @@ impl Rules {
         }
         // squashed match only for phrases of 2+ words, so "kill" does not block "skill"
         let squashed = squash(text);
-        for (i, form) in p.squashed.iter().enumerate().take(best) {
+        for (e, form) in p.squashed.iter().enumerate() {
+            if p.origin[e] >= best {
+                break;
+            }
             if form.as_ref().is_some_and(|f| squashed.contains(f.as_str())) {
-                best = i;
+                best = p.origin[e];
                 break;
             }
         }
@@ -1379,13 +1471,15 @@ impl Rules {
         let unleeted = format!(" {} ", unleet(strip(&cleaned)));
         let squashed = squash(text);
         for phrase in &self.never_say {
-            if cleaned.contains(&format!(" {phrase} "))
-                || unleeted.contains(&format!(" {} ", unleet(phrase)))
-            {
-                return Some(phrase);
-            }
-            if phrase.contains(' ') && squashed.contains(&squash(phrase)) {
-                return Some(phrase);
+            for form in phrase_forms(phrase) {
+                if cleaned.contains(&format!(" {form} "))
+                    || unleeted.contains(&format!(" {} ", unleet(&form)))
+                {
+                    return Some(phrase);
+                }
+                if form.contains(' ') && squashed.contains(&squash(&form)) {
+                    return Some(phrase);
+                }
             }
         }
         None

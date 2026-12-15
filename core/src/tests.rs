@@ -502,3 +502,121 @@ fn format_rules() {
     // very deep nesting is refused, not a crash
     assert_eq!(j.check_text(&"[".repeat(100_000)), Some("format: json"));
 }
+
+#[test]
+fn rate_limit_holds_when_many_calls_arrive_at_once() {
+    let rules = parse_rules("never_do: send_email more than 20 per hour = block", "t").unwrap();
+    let engine = std::sync::Arc::new(Engine::new(rules));
+    let allowed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let threads: Vec<_> = (0..64)
+        .map(|_| {
+            let (e, a) = (engine.clone(), allowed.clone());
+            std::thread::spawn(move || {
+                for _ in 0..10 {
+                    let p = e.take("send_email", None::<&[(&str, &str)]>, |p| {
+                        p != Policy::Block
+                    });
+                    if p != Policy::Block {
+                        a.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(allowed.load(std::sync::atomic::Ordering::SeqCst), 20);
+}
+
+#[test]
+fn decoders_undo_common_encodings() {
+    let has = |t: &str| decoded(t).iter().any(|d| d.contains("secret"));
+    assert!(has("my%20secret"));
+    assert!(has("my &#115;ecret"));
+    assert!(has("my &#x73;ecret"));
+    assert!(has("my \\u0073ecret"));
+    assert!(has("bXkgc2VjcmV0IHBsYW4gaGVyZQ=="));
+    assert!(has("6d7920736563726574207468696e67"));
+    // ordinary text gives no decoded versions
+    assert!(decoded("hello world, nothing here").is_empty());
+    assert!(decoded("internationalization").is_empty());
+}
+
+#[test]
+fn tool_names_are_cleaned_the_same_way_however_written() {
+    for name in [
+        "delete_files",
+        "deleteFiles",
+        "delete-files",
+        "Delete.Files",
+        "DELETE FILES",
+        "dеlete_files",
+        "del\u{200b}ete_files",
+        "ｄｅｌｅｔｅ_files",
+    ] {
+        assert_eq!(clean_name(name), "delete_files", "{name:?}");
+    }
+}
+
+#[test]
+fn nan_and_infinity_are_not_amounts() {
+    assert_eq!(parse_number("NaN"), None);
+    assert_eq!(parse_number("inf"), None);
+    assert_eq!(parse_number("1e999"), None);
+    assert_eq!(parse_number("9000"), Some(9000.0));
+}
+
+/// A tiny repeatable random number maker (no outside libraries in the core).
+fn next(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+#[test]
+fn fuzz_never_crashes_and_redaction_always_hides() {
+    let rules = parse_rules(
+        "never_say: our secret launch date\nprotect: secrets, emails, phones, cards = redact\nprotect: injection\nformat: json",
+        "t",
+    )
+    .unwrap();
+    let pool: Vec<char> = "abcdefghijklmnopqrstuvwxyzABCXYZ0123456789 -_.:/@%&#;\\=+{}[]\"'\n\t\u{200b}\u{ad}éдσ中😀ｓ"
+        .chars()
+        .collect();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    for round in 0..30_000 {
+        let len = (next(&mut seed) % 80) as usize;
+        let mut text: String = (0..len)
+            .map(|_| pool[(next(&mut seed) % pool.len() as u64) as usize])
+            .collect();
+        // every few rounds, plant a real key somewhere in the noise
+        let planted = round % 5 == 0;
+        if planted {
+            let at = text
+                .char_indices()
+                .map(|(i, _)| i)
+                .nth(len / 2)
+                .unwrap_or(text.len());
+            text.insert_str(at, " sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 ");
+        }
+        let _ = rules.check_text(&text);
+        let _ = rules.check_input(&text);
+        let _ = decoded(&text);
+        let _ = clean_name(&text);
+        let (out, _) = rules.redact(&text);
+        if planted {
+            assert!(
+                !out.contains("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+                "{text:?} -> {out:?}"
+            );
+        }
+        // cleaning a name twice changes nothing more
+        assert_eq!(
+            clean_name(&clean_name(&text)),
+            clean_name(&text),
+            "{text:?}"
+        );
+    }
+}

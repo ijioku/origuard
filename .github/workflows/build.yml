@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: python scripts/third_party_notices.py --check
       - name: Rust engine and gatekeeper tests
-        run: cargo test -p origuard-core -p origuard-gatekeeper
+        run: cargo test -p origuard-core -p origuard-gatekeeper -p origuard-mcp
       - name: Build the gatekeeper program
         run: cargo build --release -p origuard-gatekeeper
       - uses: actions/upload-artifact@v4
@@ -53,6 +53,8 @@ jobs:
         run: python -m pytest -q
       - name: Python tests (pure-Python fallback)
         run: ORIGUARD_PURE_PYTHON=1 python -m pytest -q
+      - name: Worked examples (proof that each guardrail really works)
+        run: python examples/proof.py
       - name: JavaScript / TypeScript tests
         working-directory: bindings/node
         run: |

@@ -20,9 +20,13 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 
 ## Next (roadmap phases)
 
-1. **Phase 1 is done.** Next: publish the free core to PyPI and npm, once the owner says yes.
+1. **Phase 1 is done.** Publishing to PyPI and npm waits until the owner says yes (not yet, as of 15 Dec).
 2. **Phase 2:**
-   - MCP gatekeeper (the first paid product)
+   - MCP gatekeeper: started. `origuard-mcp` (in `mcp/`) checks every tool call and cleans every tool result.
+     Tested against the real `@modelcontextprotocol/server-filesystem` server. Next: ask a person for `ask` calls
+     (paid extra: Slack or phone approvals).
+   - Red team: `python tests/test_red_team.py --report`. 121 attacks, 117 stopped. The 4 left need a model that
+     understands meaning (phase 3). Add attacks for every new feature to that file.
    - signed licence keys
    - Slack or phone approvals
    - rule packs
@@ -39,7 +43,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 ## How to check everything
 
 ```
-cargo test                                   # Rust engine and gatekeeper
+cargo test                                   # Rust engine, gatekeeper and MCP guard
+python examples/proof.py                     # 12 worked examples, each must say PASS
+python tests/test_red_team.py --report       # every attack: STOPPED or GOT THROUGH
 pip install -e . && python -m pytest tests   # Python, with the Rust engine
 ORIGUARD_PURE_PYTHON=1 python -m pytest tests  # Python fallback
 cd bindings/node && npm run build && npm test  # TypeScript

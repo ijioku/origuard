@@ -120,14 +120,59 @@ impl Engine {
         self.record_at(tool, now());
     }
 
+    /// Decide and, if `count` says so for the answer, count one use, all in one step: two calls arriving
+    /// at the same moment can't both slip under a rate limit. Servers (gatekeeper, MCP guard) use this.
+    pub fn take<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: Option<&[(K, V)]>,
+        count: impl Fn(Policy) -> bool,
+    ) -> Policy {
+        self.take_at(tool, args, now(), count)
+    }
+
+    /// `take` at a given time in seconds, for tests.
+    pub fn take_at<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: Option<&[(K, V)]>,
+        at: f64,
+        count: impl Fn(Policy) -> bool,
+    ) -> Policy {
+        let mut policy = match args {
+            Some(args) => self.rules.policy_for_call(tool, args),
+            None => self.rules.policy_for(tool),
+        };
+        let name = clean_name(tool);
+        let Ok(mut used) = self.used.lock() else {
+            return Policy::Block;
+        };
+        for (limit, times) in self.rules.limits.iter().zip(used.iter()) {
+            if limit.covers(&name) {
+                let recent = times.iter().filter(|&&t| t > at - limit.window).count();
+                if recent >= limit.max as usize && limit.policy > policy {
+                    policy = limit.policy;
+                }
+            }
+        }
+        if count(policy) {
+            self.push_use(&name, &mut used, at);
+        }
+        policy
+    }
+
     /// `record` at a given time in seconds, for tests.
     pub fn record_at(&self, tool: &str, at: f64) {
         let name = clean_name(tool);
         let Ok(mut used) = self.used.lock() else {
             return;
         };
+        self.push_use(&name, &mut used, at);
+    }
+
+    fn push_use(&self, name: &str, used: &mut [VecDeque<f64>], at: f64) {
         for (limit, times) in self.rules.limits.iter().zip(used.iter_mut()) {
-            if limit.covers(&name) {
+            if limit.covers(name) {
                 times.push_back(at);
                 // forget uses that are too old to matter, and keep no more than the limit needs
                 while times.front().is_some_and(|&t| t <= at - limit.window)

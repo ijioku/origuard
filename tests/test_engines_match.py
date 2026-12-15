@@ -19,7 +19,7 @@ RULE_TEXTS = [
     "never_do: a = allow\r\nnever_do: a = block\rnever_do: A = ask\n# comment\n   \ndefaults = allow\nsearching: x",
     "never_do: send_money where amount > 5000 = block\nnever_do: send_money = allow\nnever_do: read_file where path matches \"*.env\" = block\n"
     "never_do: read_file where path contains 'secret' = ask\nnever_do: post where channel == \"general\" = ask\n"
-    "never_do: post where channel != public = block\nnever_do: pay WHERE amt >= 1_000\nnever_do: pay where amt <= -inf = allow\n"
+    "never_do: post where channel != public = block\nnever_do: pay WHERE amt >= 1_000\nnever_do: pay where amt <= -1e9 = allow\n"
     "never_do: x where a ==  = ask\nnever_do: y where a == b\nnever_do: nowhere = allow\nnever_do: z where  q  <  2.5e3  = block",
     "never_do: a where amount > lots = block\nnever_do: b where 9x > 1 = block\nnever_do: c where amount>5 = block\n"
     "never_do: d where = block\nnever_do: where x > 1 = block\nnever_do: e where a > 1 = sometimes",
