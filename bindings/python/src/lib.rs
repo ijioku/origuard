@@ -179,6 +179,12 @@ fn clean_text(text: &str) -> String {
     core::clean_text(text)
 }
 
+/// Versions of the text a meaning model can read more easily (original first, at most 8).
+#[pyfunction]
+fn readable_variants(text: &str) -> Vec<String> {
+    core::readable_variants(text)
+}
+
 #[pyfunction]
 fn squash(text: &str) -> String {
     core::squash(text)
@@ -213,5 +219,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clean_name, m)?)?;
     m.add_function(wrap_pyfunction!(clean_text, m)?)?;
     m.add_function(wrap_pyfunction!(squash, m)?)?;
+    m.add_function(wrap_pyfunction!(readable_variants, m)?)?;
     Ok(())
 }
