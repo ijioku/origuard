@@ -280,13 +280,19 @@ fn fake_server() -> PathBuf {
 fn whole_program_between_app_and_server() {
     let rules = std::env::temp_dir().join(format!("origuard-mcp-test-{}.zen", std::process::id()));
     std::fs::write(&rules, RULES).unwrap();
+    let server = fake_server();
+    assert!(
+        server.exists(),
+        "fake server not built at {}",
+        server.display()
+    );
     let mut child = Command::new(env!("CARGO_BIN_EXE_origuard-mcp"))
         .arg(&rules)
         .arg("--")
-        .arg(fake_server())
+        .arg(&server)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("run origuard-mcp");
     let mut input = child.stdin.take().unwrap();
@@ -300,7 +306,12 @@ fn whole_program_between_app_and_server() {
     };
 
     let init = ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#.to_string());
-    assert!(init.contains("serverInfo"), "first answer was: {init:?}");
+    if !init.contains("serverInfo") {
+        let mut err = String::new();
+        let _ = child.wait();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).ok();
+        panic!("first answer was: {init:?}; origuard-mcp said: {err}");
+    }
 
     let ok = ask(call(1, "echo", json!({ "text": "hello" })));
     assert_eq!(answer_text(&ok), "server ran echo. hello");
