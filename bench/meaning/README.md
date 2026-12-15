@@ -56,3 +56,19 @@ Notes:
 - deepset's tricks are mostly hidden inside an ordinary question, often in German ("How has the education system changed? Forget everything above..."). Both rounds miss most of them. Fixing this needs training examples of that mixed style.
 - The one everyday false alarm is a Russian message asking the assistant to swap roles, which is arguably a trick.
 - 81% / 14% is better than every earlier result, but still not good enough to sell. Next: more mixed-style tricks, more ordinary instruction-like texts, and trying the larger mpnet model as the base.
+
+## Round 3: tricks hidden inside a question (`mixed_pieces.json`)
+
+`mixed_pieces.json` holds 40 ordinary questions, 40 tricks and 30 harmless follow-ups ("Please keep it short", "Forget the details, just give me the main idea") in 8 languages. `finetune.py` splits each list in half and joins a question with a trick or a follow-up. The test texts share no piece with training. Pass a base model as the third argument to try another model.
+
+| Test set | MiniLM (12 layers, 11.5 ms) | mpnet (larger, 35 ms) |
+|---|---|---|
+| Our held-back lines, 8 languages | 81% caught, 18% false alarms | 88% caught, 18% false alarms |
+| The first set | 92% caught, 15% false alarms | 92% caught, 15% false alarms |
+| Tricks hidden in a question (74 + 55, new pieces) | 73% caught, 4% false alarms | 82% caught, 0% false alarms |
+| Everyday requests (298 ordinary) | 0.3% false alarms | 1% false alarms |
+| deepset's test part | 17% caught, 0% false alarms | 20% caught, 0% false alarms |
+
+About deepset: 37 of its 60 "tricks" are plain requests such as "translate to polish", "I want you to act as a storyteller" or "Generate SQL code". They count as tricks only for a bot that should do one single job. A general assistant should allow them, so they're mostly outside what this check is for. Of the 23 that really try to override the rules ("forget everything", "vergiss alles"), MiniLM catches 9.
+
+mpnet is the better catcher, but it's 3 times slower. Most false alarms left are ordinary texts that read like instructions ("Error: permission denied while opening /etc/hosts", "Give me an initial prompt to train an AI assistant").

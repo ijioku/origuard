@@ -25,7 +25,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
     - Banned phrase by meaning: mpnet caught 62% with no false alarms; MiniLM caught 92% but had 41% false alarms.
     - Fine-tuned MiniLM (`bench/meaning/finetune.py`, round 2): on held-back lines 81% caught, 14% false alarms;
       1 false alarm in 298 everyday requests; only 15% of deepset's "hidden inside a question" tricks. 11.5 ms.
-      Still not good enough to sell. Next: more mixed-style tricks, try mpnet as the base. Ship only
+      Round 3 added tricks hidden inside a question: mpnet caught 82% of new hidden tricks with 0% false alarms
+      (88% / 18% on held-back lines, 35 ms); MiniLM 73% / 4% (11.5 ms). Remaining false alarms are
+      instruction-like ordinary text. Not sellable yet. Ship only
       Apache-2.0 models (Meta's Prompt Guard 2 licence needs "Built with Llama" branding).
   - `format:`: the reply must be JSON, or have the given headings in order.
   - `test:`: rule tests.
