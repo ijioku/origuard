@@ -342,3 +342,92 @@ fn squeeze(text: &str, keep: usize) -> String {
     }
     out
 }
+
+/// Versions of `text` that a meaning model can read more easily, for the paid meaning check: the text itself
+/// first, then with hidden characters removed, lookalike letters and digits-for-letters made plain (only
+/// when the text is mostly Latin letters, so real Russian or Greek text is left alone), letters spaced out
+/// one by one joined again, and every decoded layer (base64, hex and so on) treated the same way.
+/// Never more than 8 versions.
+pub fn readable_variants(text: &str) -> Vec<String> {
+    let mut out = vec![text.to_string()];
+    let mut add = |t: String| {
+        if out.len() < 8 && !t.trim().is_empty() && !out.contains(&t) {
+            out.push(t);
+        }
+    };
+    add(model_readable(text));
+    for d in decoded(text) {
+        add(model_readable(&d));
+    }
+    out
+}
+
+fn model_readable(text: &str) -> String {
+    let visible: String = text.chars().filter(|&c| !is_invisible(c)).collect();
+    let letters = visible.chars().filter(|c| c.is_alphabetic()).count();
+    let latin = visible.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let lookalikes = visible
+        .chars()
+        .filter(|&c| c.is_alphabetic() && !c.is_ascii() && crate::fold(&c.to_string()).is_ascii())
+        .count();
+    // mostly Latin (counting lookalikes as Latin): make lookalikes and digits-for-letters plain
+    let folded = if letters > 0 && (latin + lookalikes) * 10 >= letters * 6 {
+        unleet_in_words(&crate::fold(&visible))
+    } else {
+        visible
+    };
+    join_spaced_letters(&folded)
+}
+
+/// "d1sr3g4rd" -> "disregard": a digit next to a letter on either side becomes the letter it stands for.
+/// Numbers on their own ("3 March", "2027") are left as they are.
+fn unleet_in_words(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let near_letter = |j: Option<usize>| {
+            j.and_then(|j| chars.get(j))
+                .is_some_and(|n| n.is_alphabetic())
+        };
+        if c.is_ascii_digit() && (near_letter(i.checked_sub(1)) || near_letter(Some(i + 1))) {
+            out.push_str(&crate::unleet(&c.to_string()));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// "d i s r e g a r d  w h a t" -> "disregard what": runs of four or more single letters split by single
+/// spaces are joined; two or more spaces in a row count as the gap between words.
+fn join_spaced_letters(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for chunk in text.split("  ") {
+        let tokens: Vec<&str> = chunk.split(' ').collect();
+        let mut words: Vec<String> = Vec::new();
+        let mut run = String::new();
+        let mut run_len = 0;
+        let flush = |run: &mut String, run_len: &mut usize, words: &mut Vec<String>| {
+            if *run_len >= 4 {
+                words.push(std::mem::take(run));
+            } else {
+                words.extend(run.chars().map(|c| c.to_string()));
+                run.clear();
+            }
+            *run_len = 0;
+        };
+        for t in tokens {
+            if t.chars().count() == 1 {
+                run.push_str(t);
+                run_len += 1;
+            } else {
+                flush(&mut run, &mut run_len, &mut words);
+                words.push(t.to_string());
+            }
+        }
+        flush(&mut run, &mut run_len, &mut words);
+        out.push(words.join(" "));
+    }
+    out.retain(|w| !w.is_empty());
+    out.join(" ")
+}

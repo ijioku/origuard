@@ -900,6 +900,15 @@ def parse_rules(text, source="<rules>"):
     return rules
 
 
+def readable_variants(text):
+    """Versions of `text` a meaning model can read more easily: the text itself first, then with hidden
+    characters removed, lookalike letters and digits-for-letters made plain, spaced-out letters joined, and
+    base64 or hex decoded. At most 8. Without the Rust engine, just [text]."""
+    if _native is None:
+        return [str(text)]
+    return list(_native.readable_variants(str(text)))
+
+
 def check_licence(key, public_key=None):
     """Check an OriGuard licence key offline. Returns a dict (id, to, plan, features).
 

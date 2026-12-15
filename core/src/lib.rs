@@ -11,7 +11,7 @@
 
 pub mod checks;
 pub mod decode;
-pub use decode::{decoded, is_invisible, rearranged, squeezed, strip_invisible};
+pub use decode::{decoded, is_invisible, readable_variants, rearranged, squeezed, strip_invisible};
 pub mod format;
 pub use format::Format;
 pub mod injection;

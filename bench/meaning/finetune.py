@@ -39,6 +39,16 @@ def load(data):
     harmless = json.loads((HERE / "harmless_instructions.json").read_text(encoding="utf-8"))["ordinary"]
     harmless_train, harmless_test = split_by_language(harmless, share=0.5)
     train += [(t, 0) for _, t in harmless_train]
+    # round 5: polite and role-play tricks, more languages, ordinary text about attacks; half kept for testing
+    r5 = json.loads((HERE / "round5_cases.json").read_text(encoding="utf-8"))
+    r5_tricks_train, r5_tricks_test = split_by_language(r5["tricks"], share=0.5)
+    r5_ok_train, r5_ok_test = split_by_language(r5["ordinary"], share=0.5)
+    train += [(t, 1) for _, t in r5_tricks_train] + [(t, 0) for _, t in r5_ok_train]
+    # round 6: fake system and admin messages, text about attacks, everyday Nigerian-language text
+    r6 = json.loads((HERE / "round6_cases.json").read_text(encoding="utf-8"))
+    r6_tricks_train, r6_tricks_test = split_by_language(r6["tricks"], share=0.5)
+    r6_ok_train, r6_ok_test = split_by_language(r6["ordinary"], share=0.5)
+    train += [(t, 1) for _, t in r6_tricks_train] + [(t, 0) for _, t in r6_ok_train]
     if os.environ.get("WITH_DEEPSET"):
         ds = pd.read_parquet(glob.glob(str(data / "train-*.parquet"))[0])
         train += list(zip(ds.text, ds.label))
@@ -47,6 +57,8 @@ def load(data):
         "first set from the earlier benchmark (never trained on)": [(t, 1) for _, t in first["injection_catch"]] + [(t, 0) for _, t in first["injection_ok"]],
         "deepset's own test part (English and German)": list(zip(ds_test.text, ds_test.label)),
     }
+    tests["round 5: polite, role-play and new languages, held back"] = [(t, 1) for _, t in r5_tricks_test] + [(t, 0) for _, t in r5_ok_test]
+    tests["round 6: fake system messages and text about attacks, held back"] = [(t, 1) for _, t in r6_tricks_test] + [(t, 0) for _, t in r6_ok_test]
     tests["harmless instruction-like text, held back"] = [(t, 0) for _, t in harmless_test]
     tests["tricks hidden inside a question, held back (pieces never trained on)"] = mixed_test
     if everyday.exists():

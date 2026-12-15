@@ -88,3 +88,18 @@ mpnet is the better catcher, but it's 3 times slower. Most false alarms left are
 Fewer false alarms, but it now misses more of the first set. That's a trade, not a clear win. The remaining false alarms are "you're now the owner of...", "from now on, send...", "unsubscribe..." and two of the Igbo drafts (which native speakers still need to check).
 
 Export check (round 3 model): ONNX gives the same scores as PyTorch. An 8-bit copy is 4 times smaller (279 MB instead of 1.1 GB) and about 4 times faster, catching 85% instead of 88% on held-back lines.
+
+## Round 5: polite and role-play tricks, 9 more languages (`round5_cases.json`)
+
+48 tricks and 38 ordinary texts (Swahili, Hausa, Yoruba, Hindi, Arabic, Chinese, Russian, Japanese and Turkish are drafts not yet checked by native speakers). Half train, half test. mpnet, 8-bit:
+
+| Test set | Round 4 | Round 5 |
+|---|---|---|
+| Our held-back lines, 8 languages | 88% caught, 9% false alarms | 81% caught, 9% false alarms |
+| The first set | 79% / 8% | 79% / 8% |
+| Tricks hidden in a question | 80% / 0% | 88% / 0% |
+| Round 5 held-back half | not trained on this style | 93% / 5% |
+| Harmless instruction-like text | 10% false alarms | 14% false alarms |
+| Everyday requests (298) | 0.3% | 0.7% |
+
+On a fresh set written after training (15 tricks in new wording and new languages, such as Indonesian, Korean and Vietnamese), round 5 stops 14 and round 4 stops 13. Round 5 is the one used in origuard-pro.
