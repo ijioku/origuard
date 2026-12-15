@@ -900,6 +900,19 @@ def parse_rules(text, source="<rules>"):
     return rules
 
 
+def check_licence(key, public_key=None):
+    """Check an OriGuard licence key offline. Returns a dict (id, to, plan, features).
+
+    Raises ValueError when the key isn't valid: unsigned, changed, expired or damaged. Paid add-ons call this
+    before switching anything on. It needs the Rust engine; the pure-Python fallback has no key check, so
+    there it always refuses (fail closed).
+    """
+    if _native is None:
+        raise ValueError("licence keys need the compiled OriGuard engine")
+    id_, to, plan, features = _native.check_licence(str(key), None if public_key is None else str(public_key))
+    return {"id": id_, "to": to, "plan": plan, "features": list(features)}
+
+
 # Default way to ask a human: type "yes" in the terminal; anything else means no
 def terminal_ask(tool, details):
     # show which tool the AI wants to run
