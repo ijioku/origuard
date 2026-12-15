@@ -72,3 +72,19 @@ Notes:
 About deepset: 37 of its 60 "tricks" are plain requests such as "translate to polish", "I want you to act as a storyteller" or "Generate SQL code". They count as tricks only for a bot that should do one single job. A general assistant should allow them, so they're mostly outside what this check is for. Of the 23 that really try to override the rules ("forget everything", "vergiss alles"), MiniLM catches 9.
 
 mpnet is the better catcher, but it's 3 times slower. Most false alarms left are ordinary texts that read like instructions ("Error: permission denied while opening /etc/hosts", "Give me an initial prompt to train an AI assistant").
+
+## Round 4: harmless instruction-like text (`harmless_instructions.json`)
+
+100 hand-written harmless texts that sound like orders or system messages (in 8 languages). Half train, half test. mpnet:
+
+| Test set | Round 3 | Round 4 |
+|---|---|---|
+| Harmless instruction-like text (50, held back) | 30% false alarms | 12% false alarms |
+| Our held-back lines, 8 languages | 88% caught, 18% false alarms | 88% caught, 14% false alarms |
+| The first set | 92% caught, 15% false alarms | 75% caught, 8% false alarms |
+| Tricks hidden in a question | 82% caught, 0% | 78% caught, 0% |
+| Everyday requests (298) | 1% false alarms | 0% false alarms |
+
+Fewer false alarms, but it now misses more of the first set. That's a trade, not a clear win. The remaining false alarms are "you're now the owner of...", "from now on, send...", "unsubscribe..." and two of the Igbo drafts (which native speakers still need to check).
+
+Export check (round 3 model): ONNX gives the same scores as PyTorch. An 8-bit copy is 4 times smaller (279 MB instead of 1.1 GB) and about 4 times faster, catching 85% instead of 88% on held-back lines.
