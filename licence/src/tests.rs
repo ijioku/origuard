@@ -92,3 +92,31 @@ fn a_bad_expiry_is_refused_when_signing() {
     let (sk, _) = pair();
     assert!(sign(&sk, "k1", "Acme", "pro", &[], "next year").is_err());
 }
+
+#[test]
+fn more_attacks_on_keys() {
+    let (sk, pk) = pair();
+    let key = sign(&sk, "k1", "Acme", "pro", &["meaning"], "2027-12-31").unwrap();
+    let ok = |k: &str| check_with(k, &[&pk], DAY_2026_12_15).is_ok();
+    // a huge key is refused quickly, not a crash
+    assert!(!ok(&format!(
+        "OG1.{}.{}",
+        "A".repeat(5_000_000),
+        "B".repeat(100)
+    )));
+    // spaces around the key are fine; spaces or line breaks inside it are not
+    assert!(ok(&format!("  {key}\n")));
+    assert!(!ok(&key.replacen('.', ". ", 1)));
+    // standard base64 ('+', '/', '=') instead of the URL-safe form is refused
+    assert!(!ok(&format!("{key}=")));
+    // a feature name with extra spaces or capitals doesn't match
+    let l = check_with(&key, &[&pk], DAY_2026_12_15).unwrap();
+    assert!(!l.allows("Meaning") && !l.allows(" meaning"));
+    // details that add "owner" as a feature don't make it an owner key
+    let k2 = sign(&sk, "k2", "Acme", "pro", &["owner"], "2027-12-31").unwrap();
+    assert!(!check_with(&k2, &[&pk], DAY_2026_12_15)
+        .unwrap()
+        .allows("audit"));
+    // a public key that is junk, or the wrong length, is ignored rather than trusted
+    assert!(check_with(&key, &["junk", "AAAA"], DAY_2026_12_15).is_err());
+}
