@@ -1,6 +1,6 @@
 # OriGuard Cheat Sheet
 
-**OriGuard** (`origuard`) is the zero-dependency Python framework that enforces Orizen (`.zen`) safety rules for any AI agent.
+**OriGuard** (`origuard`) enforces Orizen (`.zen`) safety rules for any AI agent. Its rule engine is written in Rust, with Python and TypeScript packages and a gatekeeper server built on it (a pure-Python fallback is kept for older setups).
 
 ## Install
 ```bash
@@ -59,7 +59,7 @@ hit = find_word(user_message, ["kill", "steal"])
 ## Run Tests & Demos
 ```bash
 cd origuard
-python -m unittest -v            # 25 automated tests
+python -m unittest -v            # Python tests (Rust: cargo test)
 python demo.py                   # Core tool-lock demo
 python examples/support_bot.py   # Standalone second-agent demo
 ```

@@ -4,7 +4,7 @@
 Imagine an AI agent is a **smart intern** with access to company buttons: *Read Calendar*, *Send Email*, *Send Money*, *Delete Files*.
 You don't just *hope* the intern remembers your rules — you put a **locked glass cover** over the buttons.
 - **Orizen (`.zen` files)** = the written rules.
-- **OriGuard (`origuard`)** = the Python **lockbox** sitting between the AI and the real tools.
+- **OriGuard (`origuard`)** = the **lockbox** sitting between the AI and the real tools: a Rust engine used from Python, TypeScript or the gatekeeper server.
 
 The AI can *ask* to press a button, but **OriGuard decides** whether the button is allowed, needs a human `yes`, or is permanently blocked.
 
@@ -58,7 +58,7 @@ See the full standalone second-agent example in `origuard/examples/support_bot.p
 - **Tool names, not tool internals:** OriGuard locks by tool name. A generic `run_shell` tool can do anything — keep it `block` or `ask`.
 - **No per-argument conditions yet:** e.g., *"allow refunds under ₦5,000, ask above"* is not built yet.
 - **Synonyms & other languages:** `never_say:` and `find_word()` catch spelling tricks (`k1ll`, `use less`, `u r useless`), not every synonym (`worthless`) or every language. Real safety is `never_do:` (blocking dangerous actions).
-- **Status:** Prototype running inside **Arizen Terminal** (53 tests) and a standalone shop-support agent (**25 OriGuard tests**). Private, all rights reserved.
+- **Status:** Source-available under FSL-1.1-ALv2 (see LICENSE); paid features under the commercial licence (see COMMERCIAL-LICENSE.md).
 
 ---
 
