@@ -73,6 +73,10 @@ test("broken rules stop startup and name the line", () => {
   assert.throws(() => new Guard({ text: "never_do: a = ask\nnevr_do: b = block" }), /line 2/);
 });
 
+test("protect: meaning refuses to start without a meaning checker", () => {
+  assert.throws(() => new Guard({ text: "protect: meaning" }), /origuard-pro/);
+});
+
 test("where rules check the call's arguments", async () => {
   const g = new Guard({
     text: 'never_do: send_money = allow\nnever_do: send_money where amount > 5000 = block\nnever_do: read_file where path matches "*.env" = block',

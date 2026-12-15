@@ -18,11 +18,15 @@ impl Engine {
     #[napi(constructor)]
     pub fn new(text: String, source: Option<String>) -> Result<Self> {
         let source = source.unwrap_or_else(|| "<text>".to_string());
-        core::parse_rules(&text, &source)
-            .map(|rules| Engine {
-                engine: core::Engine::new(rules),
-            })
-            .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))
+        let rules = core::parse_rules(&text, &source)
+            .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))?;
+        if rules.meaning.is_some() {
+            // no meaning checker for TypeScript yet: refuse rather than skip the check
+            return Err(Error::new(Status::InvalidArg, core::MEANING_NEEDS_CHECKER));
+        }
+        Ok(Engine {
+            engine: core::Engine::new(rules),
+        })
     }
 
     /// "allow", "ask" or "block" for a tool. Pass the call's arguments (as text) to check "where" rules too.

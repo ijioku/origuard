@@ -17,6 +17,7 @@ type ParsedRules<'py> = (
     Vec<(String, u32, f64, &'static str)>,
     bool,
     Vec<String>,
+    &'static str,
 );
 
 /// The rule value as Python sees it: a float for >, >=, <, <=, text otherwise.
@@ -84,6 +85,7 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
                 core::Format::Headings(h) => format!("headings {}", h.join(", ")),
             })
             .collect(),
+        rules.meaning.map_or("", |p| p.as_str()),
     ))
 }
 

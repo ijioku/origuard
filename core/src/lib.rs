@@ -79,6 +79,9 @@ pub struct Rules {
     pub limits: Vec<Limit>,
     /// `protect: injection`: look for prompt-injection tricks in text the AI is about to read
     pub check_injection: bool,
+    /// `protect: meaning`: also check by meaning (needs a meaning checker, a paid add-on).
+    /// What a flagged tool call gets: Block, or Ask with `protect: meaning = ask`.
+    pub meaning: Option<Policy>,
     /// banned phrases in ready-to-match forms, built once by `prepare` (parse_rules calls it)
     #[doc(hidden)]
     pub prepared: Prepared,
@@ -111,6 +114,7 @@ impl Default for Rules {
             when: Vec::new(),
             hide: Vec::new(),
             check_injection: false,
+            meaning: None,
             limits: Vec::new(),
             formats: Vec::new(),
             prepared: Prepared::default(),
@@ -1197,6 +1201,17 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
         } else if let Some(body) = line.strip_prefix("protect:") {
             // "protect: secrets, emails, injection = block"; without "= ..." data is hidden (redacted)
             let (list, action) = body.split_once('=').unwrap_or((body, "redact"));
+            if clean_name(list) == "meaning" {
+                // "protect: meaning" blocks what it flags; "= ask" asks a person instead
+                match strip(action).to_lowercase().as_str() {
+                    "redact" | "block" => rules.meaning = Some(Policy::Block),
+                    "ask" => rules.meaning = Some(Policy::Ask),
+                    other => errors.push(format!(
+                        "{source} line {number}: protect: meaning takes block or ask, not '{other}'"
+                    )),
+                }
+                continue;
+            }
             let block = match strip(action).to_lowercase().as_str() {
                 "redact" | "hide" => false,
                 "block" => true,
@@ -1234,7 +1249,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     }
                     None => errors.push(format!(
                         "{source} line {number}: protect: doesn't know '{word}' \
-                         (use secrets, emails, phones, cards, personal_data or injection)"
+                         (use secrets, emails, phones, cards, personal_data, injection or meaning)"
                     )),
                 }
             }
@@ -1609,3 +1624,9 @@ impl Rules {
 
 #[cfg(test)]
 mod tests;
+
+/// The message every program without a meaning checker gives for `protect: meaning`.
+pub const MEANING_NEEDS_CHECKER: &str =
+    "protect: meaning needs a meaning checker (the origuard-pro add-on). \
+Without one OriGuard won't start, so the check is never skipped by accident. \
+Remove the line, or install and set up origuard-pro.";

@@ -23,6 +23,7 @@ never_do: send_email more than 20 per hour = block   # rate limit: per second, m
 protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
 protect: personal_data         # emails, phone numbers and card numbers are hidden: guard.redact(text)
 protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
+protect: meaning               # also check by meaning (paid add-on, origuard-pro; won't start without it)
 format: json                   # check_text fails unless the reply is valid JSON
 format: headings Summary, Answer   # ...or unless each heading starts a line, in this order
 ```

@@ -31,6 +31,22 @@ KNOWN = ("never_do:", "never_say:", "when:", "default")
 
 
 # The error raised when a .zen file has a mistake, with the line number
+# What Guard says when rules use protect: meaning but no meaning checker was given (same words as the Rust engine)
+MEANING_NEEDS_CHECKER = ("protect: meaning needs a meaning checker (the origuard-pro add-on). "
+                         "Without one OriGuard won't start, so the check is never skipped by accident. "
+                         "Remove the line, or install and set up origuard-pro.")
+_MEANING_POOL = None
+
+
+# Threads that run meaning checks, so a slow checker can be timed out
+def _meaning_pool():
+    global _MEANING_POOL
+    if _MEANING_POOL is None:
+        import concurrent.futures
+        _MEANING_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="origuard-meaning")
+    return _MEANING_POOL
+
+
 class ZenError(ValueError):
     pass
 
@@ -55,6 +71,8 @@ class Rules:
         self.limits = []
         # protect: injection; needs the Rust engine
         self.check_injection = False
+        # protect: meaning: "" (off), "block" or "ask"; needs a meaning checker (origuard-pro)
+        self.meaning = ""
         # format: rules, as written (e.g. "json"); needs the Rust engine
         self.formats = []
 
@@ -904,8 +922,11 @@ def _visible(value):
 
 # The lock itself: checks every tool call against the rules before it runs
 class Guard:
-    # Load rules from a .zen file path, or from rule text with text=
-    def __init__(self, path=None, text=None, on_ask=terminal_ask, audit_log=None):
+    # Load rules from a .zen file path, or from rule text with text=.
+    # meaning= is a meaning checker (from origuard-pro): meaning(text, kind, phrases) -> score 0..1, where kind
+    # is "reply", "input" or "tool_call". It runs only after the word rules pass, and can only make things stricter.
+    def __init__(self, path=None, text=None, on_ask=terminal_ask, audit_log=None,
+                 meaning=None, meaning_timeout=0.3, meaning_threshold=0.5):
         # read the file if a path was given
         if path is not None:
             text = Path(path).read_text(encoding="utf-8")
@@ -921,9 +942,39 @@ class Guard:
         self.on_ask = on_ask
         # optional file where every decision is written down
         self.audit_log = audit_log
+        # protect: meaning without a checker would silently skip the check, so refuse to start (fail closed)
+        if self.rules.meaning and meaning is None:
+            raise ZenError(MEANING_NEEDS_CHECKER)
+        self.meaning = meaning if self.rules.meaning else None
+        self.meaning_timeout = meaning_timeout
+        self.meaning_threshold = meaning_threshold
+
+    # Ask the meaning checker about text the word rules passed; returns "" or why it was stopped.
+    # An error, a timeout or an unreadable score counts as stopped: the check is never skipped.
+    def _meaning_stops(self, text, kind):
+        if self.meaning is None:
+            return ""
+        job = _meaning_pool().submit(self.meaning, str(text), kind, list(self.rules.never_say))
+        try:
+            score = float(job.result(timeout=self.meaning_timeout))
+        except Exception:
+            return "meaning check failed"
+        if not math.isfinite(score) or score >= self.meaning_threshold:
+            return "meaning check"
+        return ""
 
     # Work out the policy for one tool name (plus optional kwargs for where-rules), strictest match always wins
     def policy_for(self, tool, kwargs=None):
+        policy = self._word_policy(tool, kwargs)
+        # the meaning check looks at the arguments together, and can only make the answer stricter
+        if self.meaning is not None and policy != "block" and kwargs:
+            joined = " ".join(str(v) for v in kwargs.values())
+            if self._meaning_stops(joined, "tool_call") and STRENGTH[self.rules.meaning] > STRENGTH[policy]:
+                policy = self.rules.meaning
+        return policy
+
+    # The policy from the rules alone (no meaning check)
+    def _word_policy(self, tool, kwargs=None):
         # the Rust engine makes the same decision; argument values are passed as text, like str(value) below
         if self._engine is not None:
             args = None if kwargs is None else [(str(k), str(v)) for k, v in kwargs.items()]
@@ -1056,8 +1107,10 @@ class Guard:
         # the Rust engine does the same checks, faster
         if self._engine is not None:
             phrase = self._engine.check_text(str(text))
-            return (not phrase), phrase
-        phrase = _check_phrases(self.rules, text)
+        else:
+            phrase = _check_phrases(self.rules, text)
+        if not phrase:
+            phrase = self._meaning_stops(text, "reply")
         return (not phrase), phrase
 
     # Hide secrets and personal data named in protect: rules; returns (new text, list of kinds hidden)
@@ -1073,7 +1126,7 @@ class Guard:
     def check_input(self, text):
         if self._engine is None:
             return True, ""
-        trick = self._engine.check_input(str(text))
+        trick = self._engine.check_input(str(text)) or self._meaning_stops(text, "input")
         return (not trick), trick
 
     # Find the when: reminders a user message triggers; returns a list of reminder texts (each only once)
@@ -1104,7 +1157,7 @@ if _native is not None:
     def parse_rules(text, source="<rules>"):
         # Rust lists every mistake; turn them into the usual ZenError
         try:
-            tools, conditions, default, never_say, when, hide, limits, injection, formats = _native.parse_rules(str(text), str(source))
+            tools, conditions, default, never_say, when, hide, limits, injection, formats, meaning = _native.parse_rules(str(text), str(source))
         except ValueError as e:
             raise ZenError(str(e)) from None
         # fill a normal Rules object so apps that read guard.rules see no change
@@ -1116,6 +1169,7 @@ if _native is not None:
         rules.limits = [tuple(x) for x in limits]
         rules.check_injection = injection
         rules.formats = list(formats)
+        rules.meaning = meaning
         return rules
 
     # Same cleanup as above, done in Rust

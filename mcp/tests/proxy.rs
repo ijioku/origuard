@@ -357,3 +357,20 @@ fn broken_rules_never_start_the_server() {
     assert_eq!(status.code(), Some(1));
     let _ = std::fs::remove_file(rules);
 }
+
+#[test]
+fn refuses_to_start_when_rules_ask_for_the_meaning_check() {
+    let rules =
+        std::env::temp_dir().join(format!("origuard-mcp-meaning-{}.zen", std::process::id()));
+    std::fs::write(&rules, "protect: meaning\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_origuard-mcp"))
+        .arg(&rules)
+        .arg("--")
+        .arg(fake_server())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run origuard-mcp");
+    let _ = std::fs::remove_file(&rules);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("origuard-pro"));
+}

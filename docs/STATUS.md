@@ -12,6 +12,11 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
   - `when:`: reminders.
   - `default =`: what happens to tools with no rule. Risky names still ask.
   - `protect:`: secrets, emails, phones, cards, personal data, and injection.
+    `protect: meaning` (or `= ask`) is the slot for the paid meaning check. Python's `Guard(meaning=checker)` takes
+    `checker(text, kind, phrases) -> score 0..1`; it runs only after the word rules pass, can only make things
+    stricter, and an error, a 0.3 s timeout or a broken score counts as stopped. Without a checker (and in
+    TypeScript, the gatekeeper and the MCP guard for now) the rules refuse to load. Plan: local model first,
+    online option later (owner's choice, 15 Dec).
   - `format:`: the reply must be JSON, or have the given headings in order.
   - `test:`: rule tests.
   - The guard ignores the advice lines `do:`, `instead:` and `define:`.
