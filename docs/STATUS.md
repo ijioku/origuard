@@ -12,6 +12,19 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
   - `when:`: reminders.
   - `default =`: what happens to tools with no rule. Risky names still ask.
   - `protect:`: secrets, emails, phones, cards, personal data, and injection.
+    `protect: meaning` (or `= ask`) is the slot for the paid meaning check. Python's `Guard(meaning=checker)` takes
+    `checker(text, kind, phrases) -> score 0..1`; it runs only after the word rules pass, can only make things
+    stricter, and an error, a 0.3 s timeout or a broken score counts as stopped. Without a checker (and in
+    TypeScript, the gatekeeper and the MCP guard for now) the rules refuse to load. Plan: local model first,
+    online option later (owner's choice, 15 Dec).
+    First benchmark (15 Dec, `bench/meaning/`, small sets, so the numbers are optimistic):
+    - Injection, best was multilingual-mpnet-base measured against 10 example tricks: 79% caught, 4% false
+      alarms, 21 ms per text.
+    - The English-only ProtectAI classifier: 58% caught with 8% false alarms. It missed most of the
+      non-English tricks.
+    - Banned phrase by meaning: mpnet caught 62% with no false alarms; MiniLM caught 92% but had 41% false alarms.
+    - None of them is good enough yet. Next: bigger sets, a multilingual "does A imply B" model, fine-tuning
+      a small model on our own examples, and Meta's Prompt Guard 2 (needs the owner to accept Meta's licence).
   - `format:`: the reply must be JSON, or have the given headings in order.
   - `test:`: rule tests.
   - The guard ignores the advice lines `do:`, `instead:` and `define:`.

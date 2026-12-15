@@ -34,6 +34,10 @@ fn main() {
         eprintln!("[ORIGUARD] the rules have mistakes:\n{e}");
         exit(1);
     });
+    if rules.meaning.is_some() {
+        eprintln!("[ORIGUARD] {}", core::MEANING_NEEDS_CHECKER);
+        exit(1);
+    }
     let token = std::env::var("ORIGUARD_TOKEN")
         .ok()
         .filter(|t| !t.is_empty());

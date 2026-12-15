@@ -665,3 +665,13 @@ fn allow_lists_only_let_listed_values_through() {
     assert!(allow_list_match("b/c", "*/c"));
     assert!(!allow_list_match("x@y@z", "*@z"));
 }
+
+#[test]
+fn protect_meaning_is_read_and_checked() {
+    let r = parse_rules("protect: meaning", "t").unwrap();
+    assert_eq!(r.meaning, Some(Policy::Block));
+    let r = parse_rules("protect: meaning = ask", "t").unwrap();
+    assert_eq!(r.meaning, Some(Policy::Ask));
+    assert_eq!(parse_rules("protect: secrets", "t").unwrap().meaning, None);
+    assert!(parse_rules("protect: meaning = allow", "t").is_err());
+}
