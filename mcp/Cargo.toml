@@ -1,0 +1,16 @@
+[package]
+name = "origuard-mcp"
+version = "0.10.0"
+edition = "2021"
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+publish = false
+description = "OriGuard for MCP: sits between an AI app and any MCP server, and checks every tool call against your Orizen rules."
+
+[[bin]]
+name = "origuard-mcp"
+path = "src/main.rs"
+
+[dependencies]
+origuard-core = { path = "../core" }
+serde_json = "1"

@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: python scripts/third_party_notices.py --check
       - name: Rust engine and gatekeeper tests
-        run: cargo test -p origuard-core -p origuard-gatekeeper
+        run: cargo test -p origuard-core -p origuard-gatekeeper -p origuard-mcp
       - name: Build the gatekeeper program
         run: cargo build --release -p origuard-gatekeeper
       - uses: actions/upload-artifact@v4

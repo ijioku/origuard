@@ -169,6 +169,32 @@ fn secrets(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
         }
     }
     assigned_secrets(cs, spans);
+    url_passwords(cs, spans);
+}
+
+/// The password in a web or database address: "postgres://admin:PASSWORD@host".
+fn url_passwords(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
+    let mut i = 0;
+    while i + 3 <= cs.len() {
+        if cs[i..i + 3] != [':', '/', '/'] {
+            i += 1;
+            continue;
+        }
+        let start = i + 3;
+        let mut end = start;
+        while end < cs.len() && !cs[end].is_whitespace() && !"/?#@".contains(cs[end]) {
+            end += 1;
+        }
+        if end < cs.len() && cs[end] == '@' {
+            if let Some(colon) = cs[start..end].iter().position(|&c| c == ':') {
+                let pass = start + colon + 1;
+                if pass < end {
+                    spans.push((pass, end, Kind::Secret));
+                }
+            }
+        }
+        i = end.max(i + 1);
+    }
 }
 
 fn looks_like_key(token: &str) -> bool {
@@ -382,6 +408,76 @@ fn emails(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
             && tld.len() >= 2
             && tld.chars().all(|c| c.is_ascii_alphabetic())
         {
+            spans.push((start, end, Kind::Email));
+        }
+    }
+    written_out_emails(cs, spans);
+}
+
+/// Case-insensitive check that `word` starts at `i`.
+fn word_at(cs: &[char], i: usize, word: &str) -> bool {
+    let w: Vec<char> = word.chars().collect();
+    i + w.len() <= cs.len()
+        && cs[i..i + w.len()]
+            .iter()
+            .zip(&w)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+}
+
+/// Addresses written out to dodge filters: "jo [at] example [dot] com", "jo(at)example.com".
+fn written_out_emails(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
+    const ATS: [&str; 4] = ["[at]", "(at)", "{at}", "<at>"];
+    const DOTS: [&str; 5] = [".", "[dot]", "(dot)", "{dot}", "<dot>"];
+    let skip_spaces = |mut j: usize| {
+        while j < cs.len() && cs[j] == ' ' {
+            j += 1;
+        }
+        j
+    };
+    for i in 0..cs.len() {
+        let Some(at) = ATS.iter().find(|a| word_at(cs, i, a)) else {
+            continue;
+        };
+        // the name before it
+        let mut start = i;
+        while start > 0 && cs[start - 1] == ' ' {
+            start -= 1;
+        }
+        let name_end = start;
+        while start > 0
+            && (cs[start - 1].is_ascii_alphanumeric() || "._%+-".contains(cs[start - 1]))
+        {
+            start -= 1;
+        }
+        if start == name_end {
+            continue;
+        }
+        // the domain after it: words joined by "." or "[dot]"
+        let mut j = skip_spaces(i + at.len());
+        let (mut end, mut dots, mut last_word, mut after_dot) = (j, 0, String::new(), false);
+        loop {
+            let w0 = j;
+            while j < cs.len() && (cs[j].is_ascii_alphanumeric() || cs[j] == '-') {
+                j += 1;
+            }
+            if j == w0 {
+                break;
+            }
+            end = j;
+            if after_dot {
+                dots += 1;
+            }
+            last_word = cs[w0..j].iter().collect();
+            let k = skip_spaces(j);
+            match DOTS.iter().find(|d| word_at(cs, k, d)) {
+                Some(d) => {
+                    j = skip_spaces(k + d.len());
+                    after_dot = true;
+                }
+                None => break,
+            }
+        }
+        if dots >= 1 && last_word.len() >= 2 && last_word.chars().all(|c| c.is_ascii_alphabetic()) {
             spans.push((start, end, Kind::Email));
         }
     }

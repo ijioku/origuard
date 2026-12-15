@@ -2,7 +2,7 @@
 # Python is the lock. The .zen file is the list of rules. The AI never decides.
 
 # fnmatch handles wildcard patterns like "*.env"; json writes audit log lines; re for text cleanup; time for log timestamps
-import fnmatch, json, re, time
+import fnmatch, json, math, re, time, unicodedata
 # inspect spots async functions; warnings explains a refused async ask
 import inspect, warnings
 # functools.wraps keeps a wrapped tool's real name and help text
@@ -59,10 +59,16 @@ class Rules:
         self.formats = []
 
 
-# Make a tool name easy to compare: lowercase, spaces to underscores
+# Characters that take no space and can be slipped inside a word to break it up (zero-width, soft hyphen, direction marks)
+INVISIBLE_RE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+
+
+# Make a tool name easy to compare: lowercase, plain letters, invisible characters gone, and spaces, "-", "."
+# and "/" (and each new word in camelCase) as "_": " Send Email ", "sendEmail" and "send-email" all become "send_email"
 def clean_name(name):
-    # e.g. " Send Email " becomes "send_email"
-    return re.sub(r"\s+", "_", str(name).strip().lower())
+    visible = INVISIBLE_RE.sub("", str(name)).strip()
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", visible)
+    return re.sub(r"[\s\-./]+", "_", fold(split))
 
 
 # Lookalike letters turned into plain ones, so "ｕｓｅｌｅｓｓ" and "usеless" (Cyrillic "е") match "useless"
@@ -94,6 +100,8 @@ def _basic(text):
     # expand common short forms so "you're" matches "you are"
     for short, full in (("'re", " are"), ("n't", " not"), ("'m", " am"), ("'s", " is")):
         low = low.replace(short, full)
+    # invisible characters vanish, so "ki\u200bll" is still one word
+    low = INVISIBLE_RE.sub("", low)
     # replace anything that is not a letter or number with a space
     low = re.sub(r"[^a-z0-9]+", " ", low)
     # squeeze many spaces into one and trim the ends
@@ -262,7 +270,11 @@ def _to_number(text):
     plain = str(text).translate(FULL_WIDTH).strip()
     if not plain.isascii():
         raise ValueError(f"not a plain number: {text!r}")
-    return float(plain)
+    value = float(plain)
+    # "nan" and "inf" are not amounts: treating them as unreadable makes the rule apply (fail closed)
+    if not math.isfinite(value):
+        raise ValueError(f"not a finite number: {text!r}")
+    return value
 
 
 # Parse one "where arg op value" clause; returns (arg, op, value) or an error message
@@ -381,6 +393,190 @@ def _conditions_for(rules, name):
 
 # The first banned phrase in the text (pure Python), or "" if none
 def _check_phrases(rules, text):
+    # the text as written, then with %-escapes, HTML codes, \\u escapes, base64 or hex undone
+    text = INVISIBLE_RE.sub("", str(text))
+    found = _check_phrases_once(rules, text)
+    if found or not rules.never_say:
+        return found
+    for plain in _decoded(text):
+        found = _check_phrases_once(rules, plain)
+        if found:
+            return found
+    return found
+
+
+# Undo common ways of hiding text, up to three layers deep (the Rust engine's core/src/decode.rs does exactly the same)
+def _decoded(text):
+    found, layer = [], [text]
+    for _ in range(3):
+        nxt = []
+        for t in layer:
+            for d in _decoded_once(t):
+                if d != text and d not in found and len(found) < 16:
+                    found.append(d)
+                    nxt.append(d)
+        if not nxt:
+            break
+        layer = nxt
+    return found
+
+
+def _decoded_once(text):
+    out = []
+
+    def add(t):
+        if t is not None and t != text and t not in out:
+            out.append(t)
+    if "%" in text:
+        add(_percent(text))
+    if "&" in text:
+        add(_html(text))
+    if "\\u" in text or "\\U" in text:
+        add(_unicode_escapes(text))
+    add(_runs(text, lambda c: c.isascii() and (c.isalnum() or c in "+/=-_"), _base64))
+    add(_runs(text, lambda c: c in "0123456789abcdefABCDEF", _hex))
+    return out
+
+
+def _readable(data):
+    try:
+        text = bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    ok = all(unicodedata.category(c) != "Cc" or c in "\n\r\t" for c in text)
+    return text if ok and text.strip() else None
+
+
+HEX_DIGITS = "0123456789abcdefABCDEF"
+
+
+def _percent(text):
+    b = text.encode("utf-8")
+    out, i, changed = bytearray(), 0, False
+    while i < len(b):
+        if b[i] == 37 and i + 2 < len(b) and chr(b[i + 1]) in HEX_DIGITS and chr(b[i + 2]) in HEX_DIGITS:
+            out.append(int(b[i + 1:i + 3], 16))
+            i += 3
+            changed = True
+            continue
+        out.append(b[i])
+        i += 1
+    if not changed:
+        return None
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+HTML_NAMES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'", "nbsp": " "}
+
+
+def _html(text):
+    out, rest = [], text
+    while "&" in rest:
+        at = rest.index("&")
+        out.append(rest[:at])
+        rest = rest[at:]
+        semi = rest.find(";", 1)
+        char = None
+        if semi != -1 and len(rest[:semi].encode("utf-8")) <= 10:
+            code = rest[1:semi]
+            value = None
+            if re.fullmatch(r"#[xX]\+?[0-9a-fA-F]+", code):
+                value = int(code[2:], 16)
+            elif re.fullmatch(r"#\+?[0-9]+", code):
+                value = int(code[1:])
+            elif code in HTML_NAMES:
+                char = HTML_NAMES[code]
+            if value is not None and value <= 0x10FFFF and not 0xD800 <= value < 0xE000:
+                char = chr(value)
+        if char is not None:
+            out.append(char)
+            rest = rest[semi + 1:]
+        else:
+            out.append("&")
+            rest = rest[1:]
+    out.append(rest)
+    return "".join(out)
+
+
+def _unicode_escapes(text):
+    def code_at(i):
+        if i + 6 > len(text) or text[i] != "\\" or text[i + 1] not in "uU":
+            return None
+        digits = text[i + 2:i + 6]
+        return int(digits, 16) if all(c in HEX_DIGITS for c in digits) else None
+    out, i = [], 0
+    while i < len(text):
+        hi = code_at(i)
+        if hi is not None:
+            if 0xD800 <= hi < 0xDC00:
+                lo = code_at(i + 6)
+                if lo is not None and 0xDC00 <= lo < 0xE000:
+                    out.append(chr(0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)))
+                    i += 12
+                    continue
+            elif not 0xDC00 <= hi < 0xE000:
+                out.append(chr(hi))
+                i += 6
+                continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def _runs(text, is_char, decode):
+    out, changed, start = [], False, None
+
+    def flush(run):
+        nonlocal changed
+        decoded = decode(run) if len(run) >= 16 else None
+        if decoded is not None:
+            out.append(f" {decoded} ")
+            changed = True
+        else:
+            out.append(run)
+    for i, c in enumerate(text):
+        if is_char(c):
+            if start is None:
+                start = i
+        else:
+            if start is not None:
+                flush(text[start:i])
+                start = None
+            out.append(c)
+    if start is not None:
+        flush(text[start:])
+    return "".join(out) if changed else None
+
+
+B64 = {c: i for i, c in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}
+B64.update({"+": 62, "-": 62, "/": 63, "_": 63})
+
+
+def _base64(run):
+    body = run.rstrip("=")
+    if "=" in body or len(body) % 4 == 1:
+        return None
+    bits, count, out = 0, 0, bytearray()
+    for c in body:
+        bits = (bits << 6) | B64[c]
+        count += 6
+        if count >= 8:
+            count -= 8
+            out.append((bits >> count) & 0xFF)
+            bits &= (1 << count) - 1
+    return _readable(out)
+
+
+def _hex(run):
+    if len(run) % 2:
+        return None
+    return _readable(bytes.fromhex(run))
+
+
+def _check_phrases_once(rules, text):
     # clean the text the same way the phrases were cleaned
     cleaned = f" {clean_text(text)} "
     # the same words with number swaps undone, to catch "us3l3ss"
@@ -578,6 +774,9 @@ class Guard:
         policy = _base_policy(self.rules, tool)
         # a banned phrase inside an argument blocks the call: the AI can't say it through a tool
         if kwargs is not None and any(_check_phrases(self.rules, str(v)) for v in kwargs.values()):
+            return "block"
+        # ...also when it is split over several arguments ("our secret" + "launch date")
+        if kwargs is not None and len(kwargs) > 1 and _check_phrases(self.rules, " ".join(str(v) for v in kwargs.values())):
             return "block"
         # check any argument-level "where" rules for this tool; keep whichever matching policy is strictest
         if kwargs is not None:

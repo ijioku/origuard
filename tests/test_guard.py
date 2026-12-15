@@ -394,7 +394,7 @@ class PatternAndRiskyTests(unittest.TestCase):
         asked = []
         g = Guard(text="default = allow", on_ask=lambda tool, details: asked.append(tool) or False)
         self.assertIn("[DENIED]", g.call("sendEmail", lambda **k: "SENT", to="a"))
-        self.assertEqual(asked, ["sendemail"])
+        self.assertEqual(asked, ["send_email"])
 
 
 @unittest.skipUnless(origuard.ENGINE == "rust", "protect: needs the Rust engine")

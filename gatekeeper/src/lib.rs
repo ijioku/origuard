@@ -83,11 +83,9 @@ pub fn handle(engine: &core::Engine, method: &str, path: &str, body: &[u8]) -> A
             };
             let pairs: Vec<(String, String)> =
                 args.iter().map(|(k, v)| (k.clone(), as_text(v))).collect();
-            let policy = engine.decide(tool, Some(&pairs));
-            // an answer that lets the call go ahead counts as one use for rate limits
-            if policy != core::Policy::Block {
-                engine.record(tool);
-            }
+            // an answer that lets the call go ahead counts as one use for rate limits (decided and counted
+            // in one step, so calls arriving together can't all slip under a limit)
+            let policy = engine.take(tool, Some(&pairs), |p| p != core::Policy::Block);
             (
                 200,
                 json!({ "tool": core::clean_name(tool), "policy": policy.as_str() }),

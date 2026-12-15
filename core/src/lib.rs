@@ -10,6 +10,8 @@
 //! The rules here behave exactly like OriGuard's original Python engine.
 
 pub mod checks;
+pub mod decode;
+pub use decode::{decoded, is_invisible, strip_invisible};
 pub mod format;
 pub use format::Format;
 pub mod injection;
@@ -206,13 +208,27 @@ pub(crate) fn unleet(text: &str) -> String {
         .collect()
 }
 
-/// Make a tool name easy to compare: lowercase, runs of spaces become "_".
-/// " Send Email " -> "send_email"
+/// Make a tool name easy to compare: lowercase, plain letters for lookalikes, invisible characters gone,
+/// and spaces, "-", "." and "/" (and the start of each word in camelCase) become "_".
+/// " Send Email " -> "send_email", "deleteFiles" -> "delete_files", "delete-files" -> "delete_files"
 pub fn clean_name(name: &str) -> String {
+    let visible: String = name.chars().filter(|&c| !is_invisible(c)).collect();
+    // "deleteFiles" -> "delete Files": a capital right after a small letter or digit starts a new word
+    let mut split = String::with_capacity(visible.len() + 4);
+    let mut prev: Option<char> = None;
+    for c in strip(&visible).chars() {
+        if c.is_ascii_uppercase()
+            && prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+        {
+            split.push(' ');
+        }
+        split.push(c);
+        prev = Some(c);
+    }
     let mut out = String::new();
     let mut in_space = false;
-    for c in strip(name).to_lowercase().chars() {
-        if is_space(c) {
+    for c in fold(&split).chars() {
+        if is_space(c) || c == '-' || c == '.' || c == '/' {
             if !in_space {
                 out.push('_');
             }
@@ -281,7 +297,7 @@ fn fold_char(c: char) -> char {
 }
 
 /// Basic cleanup: lowercase, plain letters, expand short forms, letters and numbers only, one space between words.
-fn basic(text: &str) -> String {
+pub(crate) fn basic(text: &str) -> String {
     let mut low = fold(text).replace('\u{2019}', "'");
     for (short, full) in [
         ("'re", " are"),
@@ -294,6 +310,9 @@ fn basic(text: &str) -> String {
     let mut out = String::with_capacity(low.len());
     let mut pending_space = false;
     for c in low.chars() {
+        if is_invisible(c) {
+            continue;
+        }
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
             if pending_space && !out.is_empty() {
                 out.push(' ');
@@ -602,7 +621,8 @@ pub fn parse_number(text: &str) -> Option<f64> {
     if t.is_empty() || !t.is_ascii() {
         return None;
     }
-    t.parse::<f64>().ok()
+    // "nan" and "inf" are not amounts: treating them as unreadable makes the rule apply (fail closed)
+    t.parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
 /// Split "tool where cond" on the first whole word "where" (any case). Returns (tool part, condition part).
@@ -1269,6 +1289,13 @@ impl Rules {
         {
             return Policy::Block;
         }
+        // ...also when it is split over several arguments ("our secret" + "launch date")
+        if args.len() > 1 {
+            let joined: Vec<&str> = args.iter().map(|(_, v)| v.as_ref()).collect();
+            if self.check_said(&joined.join(" ")).is_some() {
+                return Policy::Block;
+            }
+        }
         for (key, list) in &self.conditions {
             if *key != name && !(is_pattern(key) && wildcard_match(&name, key)) {
                 continue;
@@ -1296,9 +1323,18 @@ impl Rules {
     }
 
     /// Banned phrases and `protect: ... = block` data: what the AI must never say, in a reply or a tool argument.
-    fn check_said(&self, text: &str) -> Option<&str> {
+    pub fn check_said(&self, text: &str) -> Option<&str> {
+        let text: &str = &strip_invisible(text);
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
+        }
+        // the same text with %-escapes, HTML codes, \u escapes, base64 or hex undone
+        if !self.never_say.is_empty() {
+            for plain in decoded(text) {
+                if let Some(phrase) = self.check_phrases(&plain) {
+                    return Some(phrase);
+                }
+            }
         }
         let blocking: Vec<Kind> = self
             .hide
@@ -1317,9 +1353,10 @@ impl Rules {
     }
 
     /// Hide every `protect:` data kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
+    /// Invisible characters are removed first, so they can't break a key or an address in two.
     pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
-        let (out, found) = sensitive::redact(text, &kinds);
+        let (out, found) = sensitive::redact(&strip_invisible(text), &kinds);
         (out, found.into_iter().map(Kind::as_str).collect())
     }
 

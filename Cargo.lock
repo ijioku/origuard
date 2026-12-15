@@ -243,6 +243,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "origuard-mcp"
+version = "0.10.0"
+dependencies = [
+ "origuard-core",
+ "serde_json",
+]
+
+[[package]]
 name = "origuard-node"
 version = "0.10.0"
 dependencies = [
