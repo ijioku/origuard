@@ -66,9 +66,15 @@ pub fn handle(engine: &core::Engine, method: &str, path: &str, body: &[u8]) -> A
     if body.len() > MAX_BODY {
         return error(413, "request too large");
     }
-    let Ok(body) = serde_json::from_slice::<Value>(body) else {
+    let Ok(body_value) = serde_json::from_slice::<Value>(body) else {
         return error(400, "body must be JSON");
     };
+    // the same key twice ({"tool": "a", "tool": "b"}) could be read one way here and another way by the
+    // program that runs the tool, so it's refused
+    if core::json_has_duplicate_keys(&String::from_utf8_lossy(body)) {
+        return error(400, "the same key appears twice in the JSON");
+    }
+    let body = body_value;
     match path {
         "/check" => {
             let Some(tool) = text_field(&body, "tool") else {
