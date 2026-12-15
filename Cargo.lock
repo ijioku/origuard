@@ -394,6 +394,7 @@ name = "origuard-python"
 version = "0.10.0"
 dependencies = [
  "origuard-core",
+ "origuard-licence",
  "pyo3",
 ]
 

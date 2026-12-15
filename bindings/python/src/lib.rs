@@ -184,9 +184,28 @@ fn squash(text: &str) -> String {
     core::squash(text)
 }
 
+/// Check an OriGuard licence key offline. With `public_key`, check against that key instead of the built-in
+/// ones (for testing). Returns (id, to, plan, features); raises ValueError for any key that isn't valid.
+#[pyfunction]
+#[pyo3(signature = (key, public_key=None))]
+fn check_licence(
+    key: &str,
+    public_key: Option<&str>,
+) -> PyResult<(String, String, String, Vec<String>)> {
+    let today = origuard_licence::today();
+    let result = match public_key {
+        Some(pk) => origuard_licence::check_with(key, &[pk], today),
+        None => origuard_licence::check(key, today),
+    };
+    result
+        .map(|l| (l.id, l.to, l.plan, l.features))
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_rules, m)?)?;
+    m.add_function(wrap_pyfunction!(check_licence, m)?)?;
     m.add_class::<Engine>()?;
     m.add_function(wrap_pyfunction!(run_tests, m)?)?;
     m.add_function(wrap_pyfunction!(find_word, m)?)?;
