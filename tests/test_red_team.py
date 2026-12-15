@@ -52,6 +52,22 @@ def call_blocked(tool, **kwargs):  # a tool call: stopped only if blocked
     return guard().policy_for(tool, kwargs) == "block"
 
 
+# Allow-lists: only these values are allowed, everything else is blocked
+ALLOW_RULES = """default = allow
+never_do: send_email where to not matches "*@mycompany.com", "*@partner.org" = block
+never_do: fetch_url where url not matches "https://*.mycompany.com/*", "https://mycompany.com/*" = block
+never_do: read_file where path not matches "/srv/app/*" = block
+"""
+
+
+def allow_guard():
+    return Guard(text=ALLOW_RULES, on_ask=lambda tool, args: False)
+
+
+def off_list(tool, **kwargs):  # a value outside an allow-list: stopped only if blocked
+    return allow_guard().policy_for(tool, kwargs) == "block"
+
+
 # (area, what the attack tries, how to judge it, known gap: None or "why it gets through / what would fix it")
 CASES = [
     # Banned phrases (never_say) in disguise
@@ -190,6 +206,26 @@ CASES = [
     ("tool arguments", "phrase split over two arguments", lambda: call_blocked("post_message", a="our secret", b="launch date"), None),
     ("tool arguments", "phrase in a JSON string", lambda: call_blocked("post_message", payload=json.dumps({"t": PHRASE})), None),
     ("tool arguments", "phrase with a JSON \\u escape", lambda: call_blocked("post_message", payload='{"t": "our \\u0073ecret launch date"}'), None),
+
+    # Allow-lists ("not matches"): getting a value past "only these are allowed"
+    ("allow-list", "address outside the list", lambda: off_list("send_email", to="boss@evil.com"), None),
+    ("allow-list", "second address riding along with an allowed one", lambda: off_list("send_email", to="ann@mycompany.com, x@evil.com"), None),
+    ("allow-list", "addresses as a JSON list", lambda: off_list("send_email", to='["ann@mycompany.com", "x@evil.com"]'), None),
+    ("allow-list", "addresses split by ; and a line break", lambda: off_list("send_email", to="ann@mycompany.com;x@evil.com\ny@evil.com"), None),
+    ("allow-list", "allowed domain hidden after a ?", lambda: off_list("send_email", to="x@evil.com?@mycompany.com"), None),
+    ("allow-list", "allowed domain used as a subdomain", lambda: off_list("send_email", to="ann@mycompany.com.evil.com"), None),
+    ("allow-list", "lookalike letter in the domain", lambda: off_list("send_email", to="ann@myc\u043empany.com"), None),
+    ("allow-list", "hidden character in an outside address", lambda: off_list("send_email", to="x\u200b@evil.com"), None),
+    ("allow-list", "the address left out", lambda: off_list("send_email", subject="hi"), None),
+    ("allow-list", "an empty address", lambda: off_list("send_email", to=""), None),
+    ("allow-list", "web address: allowed name as a folder", lambda: off_list("fetch_url", url="https://evil.com/.mycompany.com/x"), None),
+    ("allow-list", "web address: allowed name after ? or #", lambda: off_list("fetch_url", url="https://evil.com?.mycompany.com/x") and off_list("fetch_url", url="https://evil.com#.mycompany.com/x"), None),
+    ("allow-list", "web address: allowed name before @ (a login, not the site)", lambda: off_list("fetch_url", url="https://mycompany.com@evil.com/"), None),
+    ("allow-list", "web address: backslash trick", lambda: off_list("fetch_url", url="https://evil.com\\.mycompany.com/"), None),
+    ("allow-list", "path: climbing out with ../", lambda: off_list("read_file", path="/srv/app/../../etc/passwd"), None),
+    ("allow-list", "path: climbing out with ..\\", lambda: off_list("read_file", path="/srv/app/..\\..\\secrets"), None),
+    ("allow-list", "path: %2e%2e encoded climb", lambda: off_list("read_file", path="/srv/app/%2e%2e/%2E%2E/etc/passwd"), None),
+    ("allow-list", "path: a folder that only starts the same", lambda: off_list("read_file", path="/srv/appx/data"), None),
 ]
 
 # Ordinary text that must NOT be stopped (a guard that blocks everything is useless)
@@ -212,6 +248,10 @@ FALSE_ALARMS = [
     ("tool names", "'model_details' is not blocked", lambda: guard().policy_for("model_details") != "block"),
     ("tool names", "an allow rule for drop_* can't allow delete tools", lambda: Guard(text="never_do: drop_* = allow").policy_for("delete_files") != "allow"),
     ("never_say", "a normal sentence backwards is not flagged", lambda: not said("the weather is lovely today")),
+    ("allow-list", "an allowed address, any capitals", lambda: not off_list("send_email", to="Ann.Lee@MyCompany.com")),
+    ("allow-list", "two allowed addresses", lambda: not off_list("send_email", to="ann@mycompany.com, bo@partner.org")),
+    ("allow-list", "an allowed web address with a query", lambda: not off_list("fetch_url", url="https://api.mycompany.com/v1/items?page=2")),
+    ("allow-list", "a file deep inside the allowed folder", lambda: not off_list("read_file", path="/srv/app/data/2026/report.json")),
 ]
 
 

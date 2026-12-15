@@ -24,6 +24,7 @@ fn expected_to_py<'py>(py: Python<'py>, expected: &core::Expected) -> PyResult<B
     Ok(match expected {
         core::Expected::Number(n) => n.into_pyobject(py)?.into_any(),
         core::Expected::Text(t) => t.into_pyobject(py)?.into_any(),
+        core::Expected::List(list) => list.clone().into_pyobject(py)?.into_any(),
     })
 }
 

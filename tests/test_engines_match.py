@@ -25,6 +25,9 @@ RULE_TEXTS = [
     "never_do: d where = block\nnever_do: where x > 1 = block\nnever_do: e where a > 1 = sometimes",
     "never_do: a = block # note\nnever_do: b#c = ask\nnever_say: shut up   #x\nnever_say: #fail # tag\n"
     "when: hi = remind \"#1 yes # no\" # c\nwhen: ho = remind \u201cok # fine\u201d #c\ndefault = allow\t# t\nnever_do: d where p contains \" #x\" = block # q",
+    "never_do: send_email where to not matches \"*@me.com\", '*@partner.org' = block\nnever_do: read_file where path not matches \"/srv/*\" = block\n"
+    "never_do: fetch where url not matches \"https://*.me.com/*\" = block\nnever_do: open where p matches \"*.env\", \"*.pem\" = block\n"
+    "never_do: bad where to not matches \"a\", b = block\nnever_do: x where y not matches = block\nnever_do: z where q not  matches \"*\" = ask",
     "instead: skip a part = write it in one line\ninstead: rename the headings = keep Summary # note\nnever_do: q = block\n"
     "insteadx: y\ninstead:\nnever_do: rename the headings = keep Summary",
     "when: x = remind \"\"\nwhen: y = remind \"\"\"\nwhen: z = remind  \"a\" b\"  \nwhen: q=remind\"no space\"",
@@ -34,7 +37,7 @@ RULE_TEXTS = [
 TEXTS = ["you are usel\u0435ss", "\uff59\uff4f\uff55 \uff41\uff52\uff45 useless", "\u043ail\u043b", "ΥΟU ARE USELESS", "5000", "5,001", "1e9", " 4999.5 ", "inf", "nan", "-1", "1_000", "abc", ".env", "prod.env", "my SECRET key",
          "general", "GENERAL", "public", "b", "", "2500", "-inf", "True", "None", "You're useless", "u r useless", "you are us3l3ss", "YOU ARE use less", "you are u.s.e.l.e.s.s",
          "I didnt eat", "skipped food!!", "k1ll", "k i l l", "kiiill", "great skill", "killers stealers", "hurting dozens", "k!ll r@pe $teal",
-         "H.U.R.T dozen", "Shut UP", "sh ut up", "’re fine", "café İstanbul K", "", "   "]
+         "H.U.R.T dozen", "ann@me.com", "x@evil.com?@me.com", "a@me.com, b@evil.com", "/srv/a/../b", "/srv/%2e%2e/x", "https://a.me.com/x?y", "https://evil.com/.me.com/", "x.pem", "/srv/a b/c", "Shut UP", "sh ut up", "’re fine", "café İstanbul K", "", "   "]
 
 # Characters used to make random texts: letters, numbers, tricks, quotes, unicode and line breaks
 POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")

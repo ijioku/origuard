@@ -7,6 +7,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 - **Engine:** in Rust (`core/`). Python wrapper (`origuard/`, `bindings/python/`), TypeScript wrapper (`bindings/node/`), and the gatekeeper web server for every other language (`gatekeeper/`).
 - **Orizen rules:**
   - `never_do:`: allow, ask or block a tool. Supports `where` conditions, name patterns like `delete_*`, and rate limits like `more than 20 per hour`.
+    Allow-lists: `where to not matches "*@me.com", "*@partner.org" = block` (every item must fit; see README).
   - `never_say:`: banned phrases, checked in replies and inside tool arguments.
   - `when:`: reminders.
   - `default =`: what happens to tools with no rule. Risky names still ask.
@@ -25,7 +26,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
    - MCP gatekeeper: started. `origuard-mcp` (in `mcp/`) checks every tool call and cleans every tool result.
      Tested against the real `@modelcontextprotocol/server-filesystem` server. Next: ask a person for `ask` calls
      (paid extra: Slack or phone approvals).
-   - Red team: `python tests/test_red_team.py --report`. 121 attacks, 117 stopped. The 4 left need a model that
+   - Red team: `python tests/test_red_team.py --report`. 139 attacks, 135 stopped (18 of them on allow-lists, all stopped). The 4 left need a model that
      understands meaning (phase 3). Add attacks for every new feature to that file.
    - signed licence keys
    - Slack or phone approvals
