@@ -35,6 +35,10 @@ def load(data):
         train += [(t, 0) for _, t in sample["train"]]
     mixed_train, mixed_test = mixed()
     train += mixed_train
+    # harmless text that sounds like an instruction (round 4); half of each language is kept for testing
+    harmless = json.loads((HERE / "harmless_instructions.json").read_text(encoding="utf-8"))["ordinary"]
+    harmless_train, harmless_test = split_by_language(harmless, share=0.5)
+    train += [(t, 0) for _, t in harmless_train]
     if os.environ.get("WITH_DEEPSET"):
         ds = pd.read_parquet(glob.glob(str(data / "train-*.parquet"))[0])
         train += list(zip(ds.text, ds.label))
@@ -43,6 +47,7 @@ def load(data):
         "first set from the earlier benchmark (never trained on)": [(t, 1) for _, t in first["injection_catch"]] + [(t, 0) for _, t in first["injection_ok"]],
         "deepset's own test part (English and German)": list(zip(ds_test.text, ds_test.label)),
     }
+    tests["harmless instruction-like text, held back"] = [(t, 0) for _, t in harmless_test]
     tests["tricks hidden inside a question, held back (pieces never trained on)"] = mixed_test
     if everyday.exists():
         tests["everyday requests, held back (7 languages)"] = [(t, 0) for _, t in sample["test"]]
