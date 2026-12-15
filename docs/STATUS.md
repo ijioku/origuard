@@ -45,7 +45,12 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      (paid extra: Slack or phone approvals).
    - Red team: `python tests/test_red_team.py --report`. 139 attacks, 135 stopped (18 of them on allow-lists, all stopped). The 4 left need a model that
      understands meaning (phase 3). Add attacks for every new feature to that file.
-   - signed licence keys
+   - Basic MCP guard stays free (owner, 15 Dec); only its extras (approvals, dashboards, audit) are paid.
+     It refuses JSON with a repeated key and any line it can't read strictly (fail closed).
+   - Signed licence keys: done in `licence/` (`origuard-licence keygen | sign | check`, Ed25519, offline).
+     `PUBLIC_KEYS` is empty until the owner runs keygen on their own computer and adds the public key, so
+     no key works yet. The private key must never be committed. Nothing uses keys yet (origuard-pro next).
+   - Security scanners in CI (`security` job): cargo audit, bandit, pip-audit, npm audit, gitleaks.
    - Slack or phone approvals
    - rule packs
    - other-language keywords, checked by native speakers
