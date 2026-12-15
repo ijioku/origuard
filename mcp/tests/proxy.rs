@@ -267,13 +267,15 @@ fn over_long_lines_are_skipped_not_kept() {
 // ---- the real program, end to end ----
 
 fn fake_server() -> PathBuf {
-    // tests run from target/<profile>/deps; cargo builds the examples into target/<profile>/examples
-    let mut p = std::env::current_exe().unwrap();
-    p.pop();
-    p.pop();
-    p.push("examples");
-    p.push(format!("fake_server{}", std::env::consts::EXE_SUFFIX));
-    p
+    // Cargo builds the examples into target/<profile>/examples. Where the test
+    // program itself sits under that folder changes between Rust versions, so
+    // look upwards from it.
+    let name = format!("fake_server{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .map(|dir| dir.join("examples").join(&name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| exe.with_file_name(&name))
 }
 
 #[test]
