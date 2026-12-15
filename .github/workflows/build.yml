@@ -150,3 +150,37 @@ jobs:
         with:
           name: sdist
           path: dist
+
+  # Security scanners: known-vulnerable dependencies (Rust, Python, npm), risky Python code, and secrets in history
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Rust dependencies (cargo audit)
+        run: |
+          cargo install --locked cargo-audit
+          cargo audit
+      - name: Python code (bandit) and dependencies (pip-audit)
+        run: |
+          pip install bandit pip-audit
+          bandit -q -r origuard -ll
+          pip-audit .
+      - name: npm dependencies (npm audit)
+        working-directory: bindings/node
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-fund
+          npm audit --audit-level=moderate
+      - name: Secrets in the whole history (gitleaks)
+        run: |
+          curl -sSfL -o gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          tar xzf gl.tgz gitleaks
+          ./gitleaks git . --no-banner --redact
