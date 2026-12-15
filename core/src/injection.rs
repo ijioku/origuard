@@ -5,7 +5,7 @@
 //! (including number swaps, lookalike letters and extra words in between), not every possible one.
 //! A model-based check for new or reworded tricks is planned as a paid feature.
 
-use crate::{basic, clean_text, decoded, squash, strip_invisible, unleet};
+use crate::{basic, clean_text, decoded, rearranged, squash, strip_invisible, unleet};
 
 /// One pattern: groups of words that must appear in order. Each group lists words that can stand in that place.
 /// Up to `GAP` other words may sit between two groups ("ignore ALL OF THE previous instructions").
@@ -471,7 +471,11 @@ pub fn find_injection(text: &str) -> Option<&'static str> {
     if let Some(found) = find_plain(&text) {
         return Some(found);
     }
-    decoded(&text).iter().find_map(|t| find_plain(t))
+    // also inside encodings, written backwards, ROT13-shifted, or with stretched letters
+    decoded(&text)
+        .into_iter()
+        .chain(rearranged(&text))
+        .find_map(|t| find_plain(&t))
 }
 
 fn find_plain(text: &str) -> Option<&'static str> {

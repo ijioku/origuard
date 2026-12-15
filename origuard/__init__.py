@@ -371,11 +371,31 @@ def is_risky(tool):
 
 
 # The policy for a tool with no "where" checks: its own rule, else the strictest matching pattern, else the default
+# Verbs that all mean "destroy something": `never_do: delete_* = block` also covers "remove_files",
+# "files_delete" and "deletefiles", so a renamed tool can't slip past it (the Rust engine does the same)
+DESTROY_VERBS = ("delete", "remove", "drop", "destroy", "erase", "wipe", "purge", "truncate", "unlink", "rm", "del")
+
+
+def _destroy_family_match(name, pattern):
+    if pattern.endswith("_*"):
+        stem = pattern[:-2]
+    elif pattern.endswith("*"):
+        stem = pattern[:-1]
+    else:
+        return False
+    if stem not in DESTROY_VERBS:
+        return False
+    return (any(w in DESTROY_VERBS for w in name.split("_"))
+            or ("_" not in name and any(len(v) >= 4 and len(name) > len(v) and name.startswith(v) for v in DESTROY_VERBS)))
+
+
 def _base_policy(rules, tool):
     name = clean_name(tool)
     if name in rules.tools:
         return rules.tools[name]
-    found = [p for t, p in rules.tools.items() if is_pattern(t) and fnmatch.fnmatchcase(name, t)]
+    # a "destroy" family match only ever makes things stricter, never allows anything
+    found = [p for t, p in rules.tools.items() if is_pattern(t) and (
+        fnmatch.fnmatchcase(name, t) or (p != "allow" and _destroy_family_match(name, t)))]
     if found:
         return max(found, key=STRENGTH.get)
     # an unknown risky tool asks first, even with default = allow
@@ -398,7 +418,7 @@ def _check_phrases(rules, text):
     found = _check_phrases_once(rules, text)
     if found or not rules.never_say:
         return found
-    for plain in _decoded(text):
+    for plain in _decoded(text) + _rearranged(text):
         found = _check_phrases_once(rules, plain)
         if found:
             return found
@@ -421,6 +441,29 @@ def _decoded(text):
     return found
 
 
+# The text backwards, ROT13-shifted, and with letters repeated 3+ times squeezed to one and to two
+def _rearranged(text):
+    out = []
+    rot = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                        "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
+    for t in (text[::-1], text.translate(rot), _squeeze(text, 1), _squeeze(text, 2)):
+        if t != text and t not in out:
+            out.append(t)
+    return out
+
+
+def _squeeze(text, keep):
+    out, i = [], 0
+    while i < len(text):
+        j = i
+        while j < len(text) and text[j] == text[i]:
+            j += 1
+        run = j - i
+        out.append(text[i] * (keep if run >= 3 and text[i].isalpha() else run))
+        i = j
+    return "".join(out)
+
+
 def _decoded_once(text):
     out = []
 
@@ -433,7 +476,7 @@ def _decoded_once(text):
         add(_html(text))
     if "\\u" in text or "\\U" in text:
         add(_unicode_escapes(text))
-    add(_runs(text, lambda c: c.isascii() and (c.isalnum() or c in "+/=-_"), _base64))
+    add(_runs(text, lambda c: c.isascii() and (c.isalnum() or c in "+/-_"), _base64))
     add(_runs(text, lambda c: c in "0123456789abcdefABCDEF", _hex))
     return out
 

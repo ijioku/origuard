@@ -157,13 +157,30 @@ fn secrets(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
         let start = i;
         while i < cs.len() && is_token_char(cs[i]) {
             i += 1;
+            // a key with a known start that runs on over a line break ("sk-ant-...\nrest") is one key
+            let at_break =
+                i < cs.len() && (cs[i] == '\n' || (cs[i] == '\r' && cs.get(i + 1) == Some(&'\n')));
+            if at_break {
+                let after = if cs[i] == '\r' { i + 2 } else { i + 1 };
+                let so_far: String = cs[start..i].iter().collect();
+                if after < cs.len()
+                    && is_token_char(cs[after])
+                    && KEY_PREFIXES.iter().any(|(p, _)| so_far.starts_with(p))
+                    && so_far.len() >= 12
+                {
+                    i = after;
+                }
+            }
         }
         // a sentence's last "." or "=" padding stays out of the token only if it is a full stop
         let mut end = i;
         while end > start && cs[end - 1] == '.' {
             end -= 1;
         }
-        let token: String = cs[start..end].iter().collect();
+        let token: String = cs[start..end]
+            .iter()
+            .filter(|c| **c != '\n' && **c != '\r')
+            .collect();
         if looks_like_key(&token) {
             spans.push((start, end, Kind::Secret));
         }

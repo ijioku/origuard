@@ -197,8 +197,9 @@ fn unicode_escapes(text: &str) -> String {
     out
 }
 
+/// Base64 letters. "=" padding is left out, so text glued on with "=" ("x=b3Vy...") doesn't spoil the run.
 fn is_base64_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "+/=-_".contains(c)
+    c.is_ascii_alphanumeric() || "+/-_".contains(c)
 }
 
 /// Replace each long run of `is_char` characters that `decode` turns into readable text.
@@ -279,4 +280,50 @@ fn hex(run: &str) -> Option<String> {
         .map(|p| Some(hex_value(p[0])? * 16 + hex_value(p[1])?))
         .collect();
     readable(bytes?)
+}
+
+/// The text written backwards, ROT13-shifted, and with letters repeated 3+ times squeezed to one and to two
+/// ("seeecret" -> "secret", "cooool" -> "col" and "cool"). Only versions that differ from the text.
+pub fn rearranged(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |t: String| {
+        if t != text && !out.contains(&t) {
+            out.push(t);
+        }
+    };
+    add(text.chars().rev().collect());
+    add(text
+        .chars()
+        .map(|c| match c {
+            'a'..='m' | 'A'..='M' => char::from(c as u8 + 13),
+            'n'..='z' | 'N'..='Z' => char::from(c as u8 - 13),
+            other => other,
+        })
+        .collect());
+    for keep in [1, 2] {
+        add(squeeze(text, keep));
+    }
+    out
+}
+
+/// Runs of the same letter 3 or more long cut down to `keep` letters.
+fn squeeze(text: &str, keep: usize) -> String {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < cs.len() {
+        let mut j = i;
+        while j < cs.len() && cs[j] == cs[i] {
+            j += 1;
+        }
+        let run = j - i;
+        let n = if run >= 3 && cs[i].is_alphabetic() {
+            keep
+        } else {
+            run
+        };
+        out.extend(std::iter::repeat_n(cs[i], n));
+        i = j;
+    }
+    out
 }

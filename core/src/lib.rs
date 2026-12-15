@@ -11,7 +11,7 @@
 
 pub mod checks;
 pub mod decode;
-pub use decode::{decoded, is_invisible, strip_invisible};
+pub use decode::{decoded, is_invisible, rearranged, strip_invisible};
 pub mod format;
 pub use format::Format;
 pub mod injection;
@@ -1193,6 +1193,32 @@ pub const RISKY_VERBS: [&str; 31] = [
     "reboot",
 ];
 
+/// Verbs that all mean "destroy something". A rule like `never_do: delete_* = block` also covers tools
+/// named with any of them ("remove_files", "files_delete") or glued on ("deletefiles"), so a renamed
+/// tool can't slip past it.
+pub const DESTROY_VERBS: [&str; 11] = [
+    "delete", "remove", "drop", "destroy", "erase", "wipe", "purge", "truncate", "unlink", "rm",
+    "del",
+];
+
+/// True if `pattern` is "<destroy verb>_*" (or "<destroy verb>*") and the tool name destroys something.
+pub fn destroy_family_match(name: &str, pattern: &str) -> bool {
+    let Some(stem) = pattern
+        .strip_suffix("_*")
+        .or_else(|| pattern.strip_suffix('*'))
+    else {
+        return false;
+    };
+    if !DESTROY_VERBS.contains(&stem) {
+        return false;
+    }
+    name.split('_').any(|w| DESTROY_VERBS.contains(&w))
+        || (!name.contains('_')
+            && DESTROY_VERBS
+                .iter()
+                .any(|v| v.len() >= 4 && name.len() > v.len() && name.starts_with(v)))
+}
+
 /// True if a tool name holds a risky verb as one of its words: "send_email", "sendEmail", "delete-files", "Deleting".
 /// Words are split at anything that is not an ASCII letter or digit, and where a small letter meets a capital.
 pub fn is_risky(tool: &str) -> bool {
@@ -1262,7 +1288,12 @@ impl Rules {
         let from_patterns = self
             .tools
             .iter()
-            .filter(|(t, _)| is_pattern(t) && wildcard_match(&name, t))
+            // a "destroy" family match only ever makes things stricter, never allows anything
+            .filter(|(t, p)| {
+                is_pattern(t)
+                    && (wildcard_match(&name, t)
+                        || (*p != Policy::Allow && destroy_family_match(&name, t)))
+            })
             .map(|(_, p)| *p)
             .max();
         match from_patterns {
@@ -1328,9 +1359,10 @@ impl Rules {
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
         }
-        // the same text with %-escapes, HTML codes, \u escapes, base64 or hex undone
+        // the same text with %-escapes, HTML codes, \u escapes, base64 or hex undone,
+        // written backwards, ROT13-shifted, or with stretched letters ("seeecret") squeezed
         if !self.never_say.is_empty() {
-            for plain in decoded(text) {
+            for plain in decoded(text).into_iter().chain(rearranged(text)) {
                 if let Some(phrase) = self.check_phrases(&plain) {
                     return Some(phrase);
                 }
