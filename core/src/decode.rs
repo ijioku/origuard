@@ -368,11 +368,7 @@ fn model_readable(text: &str) -> String {
     let latin = visible.chars().filter(|c| c.is_ascii_alphabetic()).count();
     let lookalikes = visible
         .chars()
-        .filter(|&c| {
-            c.is_alphabetic()
-                && !c.is_ascii()
-                && crate::fold(&c.to_string()).chars().all(|f| f.is_ascii())
-        })
+        .filter(|&c| c.is_alphabetic() && !c.is_ascii() && crate::fold(&c.to_string()).is_ascii())
         .count();
     // mostly Latin (counting lookalikes as Latin): make lookalikes and digits-for-letters plain
     let folded = if letters > 0 && (latin + lookalikes) * 10 >= letters * 6 {
