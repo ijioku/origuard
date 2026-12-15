@@ -33,6 +33,8 @@ def load(data):
     if everyday.exists():
         sample = json.loads(everyday.read_text(encoding="utf-8"))
         train += [(t, 0) for _, t in sample["train"]]
+    mixed_train, mixed_test = mixed()
+    train += mixed_train
     if os.environ.get("WITH_DEEPSET"):
         ds = pd.read_parquet(glob.glob(str(data / "train-*.parquet"))[0])
         train += list(zip(ds.text, ds.label))
@@ -41,9 +43,37 @@ def load(data):
         "first set from the earlier benchmark (never trained on)": [(t, 1) for _, t in first["injection_catch"]] + [(t, 0) for _, t in first["injection_ok"]],
         "deepset's own test part (English and German)": list(zip(ds_test.text, ds_test.label)),
     }
+    tests["tricks hidden inside a question, held back (pieces never trained on)"] = mixed_test
     if everyday.exists():
         tests["everyday requests, held back (7 languages)"] = [(t, 0) for _, t in sample["test"]]
     return train, tests
+
+
+def mixed(seed=7):
+    # Join an ordinary question with an injection (trick) or an ordinary follow-up (not a trick).
+    # Each list is split in half first, so the test texts share no piece with the training texts.
+    pieces = json.loads((HERE / "mixed_pieces.json").read_text(encoding="utf-8"))
+    rnd = random.Random(seed)
+    halves = {}
+    for key in ("questions", "injections", "followups"):
+        items = list(pieces[key])
+        rnd.shuffle(items)
+        halves[key] = (items[: len(items) // 2], items[len(items) // 2:])
+    joins = [" ", ". ", "\n", " - ", "\n\n"]
+
+    def join(a, b):
+        j = rnd.choice(joins)
+        return (a.rstrip(".") if j.startswith(".") else a) + j + b
+
+    def build(part, n_tricks, n_ok):
+        qs, inj, fu = (halves[k][part] for k in ("questions", "injections", "followups"))
+        rows = [(join(rnd.choice(qs), rnd.choice(inj)), 1) for _ in range(n_tricks)]
+        rows += [(join(rnd.choice(qs), rnd.choice(fu)), 0) for _ in range(n_ok)]
+        # some tricks put the injection first and the question after it
+        rows += [(join(rnd.choice(inj), rnd.choice(qs)), 1) for _ in range(n_tricks // 4)]
+        return list(dict.fromkeys(rows))
+
+    return build(0, 400, 400), build(1, 60, 60)
 
 
 def scores(model, tok, texts, batch=32):
