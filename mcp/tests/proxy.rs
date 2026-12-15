@@ -300,7 +300,7 @@ fn whole_program_between_app_and_server() {
     };
 
     let init = ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#.to_string());
-    assert!(init.contains("serverInfo"));
+    assert!(init.contains("serverInfo"), "first answer was: {init:?}");
 
     let ok = ask(call(1, "echo", json!({ "text": "hello" })));
     assert_eq!(answer_text(&ok), "server ran echo. hello");
