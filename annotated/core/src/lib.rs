@@ -1,5 +1,4 @@
 // LEARNING COPY of core/src/lib.rs. Each "// ^" line explains the code line just above it.
-// The "//!" and "///" lines were already in the real code: they are the author's own notes.
 
 //! OriGuard core: the rule engine.
 //!

@@ -1,0 +1,140 @@
+# Study guide: how to read the OriGuard engine code
+
+This guide walks you through the Rust engine in a sensible order, one step at a time.
+It goes with the explained copies in this folder (every line has a `// ^` note under it).
+For a one-page reminder, see [CHEAT-SHEET.md](CHEAT-SHEET.md).
+
+How to *use* OriGuard (not how it's built) is in
+[docs/origuard-study-guide.md](../docs/origuard-study-guide.md) and
+[docs/origuard-cheat-sheet.md](../docs/origuard-cheat-sheet.md).
+
+---
+
+## The big idea in one picture
+
+OriGuard works like a **security guard at a company door**:
+
+```mermaid
+flowchart LR
+    A["The house rules<br/>(.zen file)"] -->|read once| B["Guard's notebook<br/>(Rules)"]
+    C["AI wants to do something"] --> D{"Guard checks<br/>the notebook"}
+    B --> D
+    D -->|allow| E["Go ahead"]
+    D -->|ask| F["Ask a human first"]
+    D -->|block| G["Stop"]
+```
+
+1. **Morning:** the guard reads the house rules once (`parse_rules`).
+2. **All day:** whenever the AI wants to run a tool, send a reply, or read a web page, it
+   asks the guard, and the guard looks in the notebook.
+3. **The guard never does the work itself.** It only says allow, ask or block. The app
+   (Python, TypeScript, the gatekeeper server) does the rest.
+
+---
+
+## Your reading path (step by step)
+
+```mermaid
+flowchart TD
+    S1["Step 1: README.md<br/>map + words list"] --> S2["Step 2: lib.rs top<br/>Policy, Rules (the notebook)"]
+    S2 --> S3["Step 3: lib.rs cleaning helpers<br/>strip, fold, clean_name, clean_text"]
+    S3 --> S4["Step 4: lib.rs parse_rules<br/>how a .zen file is read"]
+    S4 --> S5["Step 5: lib.rs questions<br/>policy_for_call, check_text, reminders"]
+    S5 --> S6["Step 6: helper files<br/>sensitive, injection, decode"]
+    S6 --> S7["Step 7: small files<br/>limits, format, checks, json_keys"]
+```
+
+| Step | File | Find this | What you learn | Time |
+|---|---|---|---|---|
+| 1 | `README.md` | the whole page | the map, and Rust words in plain English | 15 min |
+| 2 | `core/src/lib.rs` | `pub enum Policy`, `pub struct Rules` | what the guard remembers | 20 min |
+| 3 | `core/src/lib.rs` | `fn clean_name`, `fn fold`, `fn basic`, `fn clean_text` | how tricks like `us3less` and `ｕｓｅｌｅｓｓ` are undone | 30 min |
+| 4 | `core/src/lib.rs` | `pub fn parse_rules` | how each rule line is read, and why one mistake stops everything | 40 min |
+| 5 | `core/src/lib.rs` | `impl Rules` (near the end) | the four questions the guard answers | 40 min |
+| 6 | `sensitive.rs`, `injection.rs`, `decode.rs` | the `pub fn` at the top of each | finding secrets, spotting tricks, undoing disguises | 1 h |
+| 7 | `limits.rs`, `format.rs`, `checks.rs`, `json_keys.rs` | the `pub fn`s | rate limits, reply shapes, rule tests, repeated JSON keys | 45 min |
+
+Tip: in each file, read the `///` lines (the author's notes) first to get the idea,
+then go line by line through the `// ^` notes.
+
+---
+
+## One example, followed all the way through
+
+Rule file:
+
+```
+never_do: send_money where amount > 5000 = block
+never_say: you are useless
+```
+
+**A. Reading the rules (morning)** — `parse_rules` in `lib.rs`
+
+| Line | What happens | Where in the code |
+|---|---|---|
+| `never_do: send_money where amount > 5000 = block` | cut at the last `=` → left `send_money where amount > 5000`, policy `block` | `body.rfind('=')` |
+| | split at the word `where` → tool `send_money`, condition `amount > 5000` | `split_where` |
+| | read the condition → name `amount`, operator `>`, number `5000` | `parse_where` |
+| | save it in `rules.conditions` under `send_money` | `rules.conditions.push(...)` |
+| `never_say: you are useless` | clean it → `you are useless`, save in `rules.never_say` | `clean_text` |
+| (end) | no mistakes → build the fast phrase index | `rules.prepare()` |
+
+**B. The AI wants to call `send_money(amount="9,000")`** — `policy_for_call`
+
+```mermaid
+flowchart TD
+    A["send_money(amount='9,000')"] --> B["policy_for: no plain rule,<br/>default = ask"]
+    B --> C["check_said on the arguments:<br/>no banned phrase"]
+    C --> D["where rule for send_money:<br/>amount > 5000?"]
+    D --> E["'9,000' -> drop comma -> 9000<br/>9000 > 5000 = yes"]
+    E --> F["block is stricter than ask"]
+    F --> G["Answer: BLOCK"]
+```
+
+**C. The AI tries to reply `"u r us3less"`** — `check_text` → `check_said` → `check_phrases`
+
+1. `clean_text("u r us3less")` → `basic` makes it `u r us3less`, text-speak turns `u` → `you`, `r` → `are` → `you are us3less`.
+2. `unleet` turns `3` → `e` → `you are useless`.
+3. The index says phrases starting with `you` include `you are useless`, and `words_at` confirms all 3 words are there.
+4. Answer: `Some("you are useless")` → the reply is blocked.
+
+Real-world picture: it's like a teacher who reads a note held up to a mirror and still knows what it says.
+
+---
+
+## Five ideas that show up everywhere
+
+| Idea | What it means | Real-world picture | Where you see it |
+|---|---|---|---|
+| **Fail closed** | when unsure, pick the safe answer | a door that locks itself in a power cut | `parse_rules` gives no rules if there's any mistake; an unreadable amount counts as "too big" |
+| **Clean both sides the same way** | the rule and the text are tidied with the same steps before comparing | weighing two parcels on the same scale | `clean_text`, `clean_name`, `word_tokens` |
+| **Strictest wins** | `Allow < Ask < Block`, and `max()` picks the strictest | if any one guard says stop, you stop | `policy_for`, `policy_for_call`, `limits` |
+| **Undo disguises first** | decode, un-leet, fold lookalikes, join spaced letters | taking off a mask before checking an ID photo | `decode.rs`, `fold`, `unleet`, `squash` |
+| **Build once, use many times** | slow setup work is done once, then lookups are fast | sorting your post into pigeonholes once, then finding a letter instantly | `prepare`, `OnceLock` in `injection.rs` |
+
+---
+
+## Check yourself (answers at the bottom)
+
+1. What three values can a `Policy` be, and which is strictest?
+2. Why does `parse_rules` give back NO rules if one line has a mistake?
+3. Why doesn't `never_say: kill` block the word "skill"?
+4. What does `?` do at the end of a line like `let rules = parse_rules(text, source)?;`
+5. In `limits.rs`, why does `take` decide and count in one step?
+6. What is the Luhn check in `sensitive.rs` for?
+
+<details>
+<summary>Answers</summary>
+
+1. `Allow`, `Ask`, `Block`. `Block` is strictest (the enum is ordered, so `max()` picks it).
+2. Fail closed: a half-read rule book could leave a dangerous tool unguarded without anyone noticing.
+3. Whole words are compared (`same_word` cuts the root off the *front*), and the squashed letters-only check is only used for phrases of 2+ words.
+4. If the call failed, stop this function right here and pass the error back to whoever called it.
+5. So two calls arriving at the same moment can't both see "19 of 20 used" and both get through.
+6. To tell real card numbers from random long numbers: every real card number passes this simple sum.
+
+</details>
+
+---
+
+**Now:** do steps 1 and 2 above. **Next:** steps 3 to 5 (the rest of `lib.rs`), then the helper files.

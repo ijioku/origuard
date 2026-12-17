@@ -10,8 +10,11 @@ Nothing in this folder is built or run, so these comments can never break anythi
 ## How to read it
 
 1. Read this page first (the words list below).
-2. Open `core/src/lib.rs` here: it is the heart of the engine.
-3. Read the other files in the order of the map below.
+2. Follow the step-by-step [study guide](GUIDE.md). Keep the one-page [cheat sheet](CHEAT-SHEET.md) open beside you.
+3. Open `core/src/lib.rs` here: it is the heart of the engine. Then the other files.
+
+Long fixed lists (like the lookalike-letter table or the trick word lists) are explained once at the
+top of the list, then briefly per line. Lines starting `//!` or `///` were already in the real code: they are the author's own notes. Lines that only close a block (`}`) say "End of this block".
 
 ## The map: who talks to whom
 
@@ -93,6 +96,16 @@ it asks the guard, and the guard checks the notebook.
 ## Progress of this learning copy
 
 - [x] `core/src/lib.rs` (the heart of the engine)
-- [ ] the other `core/src/` files
+- [x] the other `core/src/` files: sensitive, injection, decode, limits, format, checks, json_keys
+- [ ] `core/src/tests.rs` (the engine's own tests)
 - [ ] the Python and TypeScript bridges and the Python package
 - [ ] gatekeeper, mcp, licence
+
+## How this copy is checked
+
+`tools/merge.py` puts the notes from `tools/notes/` under the right lines, and the check below proves
+the code itself was not changed by even one character (no output from `diff` = identical):
+
+```bash
+grep -v '^\s*// \^' annotated/core/src/lib.rs | tail -n +3 | diff - core/src/lib.rs
+```

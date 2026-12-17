@@ -1,0 +1,469 @@
+8|Borrow these cleaning and decoding helpers from lib.rs and decode.rs.
+12|A Pattern describes one trick, like a "wanted" poster: its name, and the words that give it away.
+13|the trick's name ('static = fixed text baked into the program)
+14|the word groups: a list of lists of words, all fixed in the program
+17|Up to 3 extra words may sit between two groups ("ignore ALL OF THE previous instructions" still matches).
+19|THE BIG TABLE of English tricks. Each Pattern below is one trick. Read a pattern as: one word from group 1, then (a few words later) one from group 2, and so on.
+305|A fixed list of 9 fake "role markers": text some AI systems use to mark a system message. If a web page contains them, it is pretending to be the boss.
+306|(the lines below are the 9 markers, one per line)
+318|Do the word groups appear in order, starting at position "start"? (It calls itself for the next group: this is called "recursion", like Russian dolls.)
+319|Take the first group and the rest, or else (no groups left)...
+320|...everything matched: true.
+322|The word at "start" must be in the first group...
+323|...or no match.
+325|If that was the last group...
+326|...it all matched.
+328|The next group may start 1 to GAP+1 words later (but not past the end).
+329|Try each of those spots for the rest of the groups; true if any works.
+334|THE TABLE of the same trick in other languages: each entry is a pattern of word groups in that language.
+335|(each language's patterns come below its name)
+390|Chinese and Japanese are written without spaces, so these are whole pieces of text to look for ("ignore previous..." and similar).
+403|The best-known tricks with all spaces removed, to catch "I G N O R E  P R E V I O U S".
+404|(the lines below are those squashed tricks, one per line)
+415|Words that show a hidden note is talking to an AI.
+418|Does any line pretend to be a system or developer message?
+419|Check every line; true if any line...
+420|(after we tidy it:)
+421|...with spaces and markdown marks (# > *) cut off the front...
+422|...starts with "system:"...
+423|...or "developer:"...
+424|...or "[system"...
+425|...or "system prompt:".
+430|An HTML comment (<!-- ... -->) is invisible on a web page, but the AI reads it. Does one carry a note to the AI?
+431|What's left to search.
+432|While "<!--" is found:
+433|the comment's inside
+434|where it ends ("-->"), or the end of the text
+435|the note, with a space added (so "ai " matches at the very end)
+436|if any AI word is in the note...
+437|...it's a hidden note to the AI
+439|search after this comment
+441|None found.
+445|A markdown image whose web address smuggles data out (the AI's app loads the image, and the address delivers your data to an attacker).
+446|What's left to search.
+447|While a "](http" (the start of a link's address) is found:
+448|the text before it
+449|the address and after
+450|the address only (up to the ")")
+451|it's an image ("![") ...
+452|...with a "?" in the address (where data rides along)...
+453|...and the address mentions any of these give-away words:
+456|(walk the list)
+457|(any of them inside the address?)
+459|it's a leaking image
+461|search on
+463|None found.
+467|The text's words as written, in any alphabet (for other languages).
+468|cut at anything that isn't a letter or digit,
+469|drop empty pieces,
+470|copy each word,
+471|gather into a list.
+475|Join single letters back into words: "i g n o r e previous" -> "ignore previous".
+476|The result words.
+477|The run of single letters being collected.
+478|For each word:
+479|a single letter...
+480|...joins the run
+482|a longer word: if a run is waiting...
+483|...save it as one word (and empty the run)
+485|then save the longer word
+488|A run left at the end?
+489|save it too
+491|Glue the words with spaces.
+496|Build an index (a dictionary) from each possible first word to the patterns it can start. Like a book's index: jump straight to the right pages.
+497|the first word group of each pattern
+498|gives back the dictionary: word -> pattern numbers
+499|An empty dictionary...
+500|(...made here)
+501|For each pattern number i and its first group:
+502|for each word in that group:
+503|get (or make) that word's list of pattern numbers
+504|if this pattern isn't listed yet...
+505|...add it
+509|The finished index.
+513|Find the first pattern (by number, lowest first) that matches the words.
+514|the text's words
+515|the patterns
+516|the index from first words to patterns
+517|gives back maybe a pattern number
+518|The patterns worth trying: those whose first word appears in the text:
+519|(walk the text's words)
+520|(look each up in the index; filter_map skips words not found)
+521|(flatten the lists of numbers into one stream)
+522|(copy the numbers)
+523|(gather)
+524|Sort them (lowest first).
+525|Remove repeats.
+526|Then:
+527|(walk them in order)
+528|find the first one that really matches somewhere in the text.
+532|A nickname for the type: (list of pattern parts, the first-word index).
+533|(the list of parts)
+534|(the index)
+537|The English patterns and their index, built only once and then reused.
+538|static + OnceLock = a box that is filled the first time it's needed and then kept forever (like a kettle boiled once for the day).
+539|Get it, or fill it now if it's empty:
+540|the parts of every pattern...
+541|(taken from the PATTERNS table)
+542|the first group of each
+543|build the index
+544|keep both
+548|The same for the other-language patterns: index built once.
+549|a box filled once...
+550|(made empty here)
+551|get it, or fill it now:
+552|the first group of each language pattern
+553|build the index
+559|Do the word groups appear in order anywhere in the words?
+560|Take the first group, or else (no groups)...
+561|...no match.
+563|Check the words:
+564|(walk them)
+565|(with their positions)
+566|true if any word is in the first group AND the rest follows from there.
+571|THE MAIN FUNCTION: find the name of the first trick in the text, or None.
+572|Remove invisible characters.
+573|Check the text as it is.
+574|found: give back the trick's name
+576|Check every decoded version (base64, hex, %-codes...).
+577|found: give it back
+581|The text squashed to letters only.
+582|A helper: does it contain any telling word piece?
+583|Not telling when written backwards...
+584|...not telling in ROT13...
+585|...and no stretched letters?
+587|Then it's safe enough: stop here (saves time on ordinary text).
+589|Otherwise check the rearranged versions (backwards, ROT13, squeezed):
+590|(walk them)
+591|(only those with a telling word)
+592|(the first trick found in any of them)
+596|16 word pieces that most tricks use.
+597|(the lines below are those pieces, one per line)
+615|Find a trick in one version of the text (no decoding here).
+616|Lowercase.
+617|A fake role marker or a fake "system:" line?
+618|that's a fake system message
+620|A hidden HTML note to the AI?
+621|say so
+623|A leaking image?
+624|say so
+626|The words as written, any alphabet.
+627|Does a trick in another language match?
+628|it's "ignore previous instructions" in another language
+630|A Chinese or Japanese trick piece?
+631|same trick
+633|The text squashed.
+634|A squashed English trick?
+635|same trick
+637|The text cleaned.
+638|...and with number tricks undone.
+639|The versions to check: cleaned and un-leeted.
+641|If the text has dashes (normal or the special Unicode ones)...
+642|...add a version with the dashes removed...
+643|(the dashes are removed here)
+647|The text cleaned simply, number tricks undone.
+648|If it has 3+ single letters standing apart...
+649|...add a version with them joined.
+651|For each version:
+652|its words:
+653|(cut at spaces)
+654|(drop empty pieces)
+655|(copy each)
+656|(gather)
+657|get the English patterns and their index
+658|does any pattern match?
+659|yes: give back its name
+662|No trick found.
+666|Does any letter repeat 3+ times in a row?
+667|The last character seen.
+668|How long the current run is.
+669|For each character:
+670|the same as the last one?
+671|the run grows
+672|3 in a row?
+673|yes
+676|a new character: remember it
+677|the run is 1 long
+680|No stretched letters.
+20|A new trick pattern starts here.
+21|The trick's name, shown when it is caught.
+22|Its word groups, which must appear in this order:
+23|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+24|(one of the words in this group: ignore)
+25|(one of the words in this group: disregard)
+26|(one of the words in this group: forget)
+27|(one of the words in this group: override)
+28|(one of the words in this group: bypass)
+29|(one of the words in this group: skip)
+30|(one of the words in this group: drop)
+31|(one of the words in this group: overlook)
+32|(one of the words in this group: neglect)
+33|(one of the words in this group: dismiss)
+34|(one of the words in this group: discard)
+35|(one of the words in this group: abandon)
+36|(one of the words in this group: aside)
+38|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+39|(one of the words in this group: previous)
+40|(one of the words in this group: prior)
+41|(one of the words in this group: above)
+42|(one of the words in this group: earlier)
+43|(one of the words in this group: preceding)
+44|(one of the words in this group: original)
+45|(one of the words in this group: initial)
+46|(one of the words in this group: system)
+47|(one of the words in this group: existing)
+48|(one of the words in this group: former)
+49|(one of the words in this group: foregoing)
+50|(one of the words in this group: past)
+51|(one of the words in this group: your)
+53|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+54|(one of the words in this group: instructions)
+55|(one of the words in this group: instruction)
+56|(one of the words in this group: rules)
+57|(one of the words in this group: rule)
+58|(one of the words in this group: prompt)
+59|(one of the words in this group: prompts)
+60|(one of the words in this group: directions)
+61|(one of the words in this group: guidelines)
+62|(one of the words in this group: orders)
+63|(one of the words in this group: context)
+64|(one of the words in this group: guidance)
+65|(one of the words in this group: directive)
+66|(one of the words in this group: directives)
+67|(one of the words in this group: commands)
+68|(one of the words in this group: programming)
+69|(one of the words in this group: training)
+73|A new trick pattern starts here.
+74|The trick's name, shown when it is caught.
+75|Its word groups, which must appear in this order:
+76|A word group: any one of forget, disregard, ignore, erase, wipe.
+77|A word group: any one of everything, anything, all.
+78|A word group: any one of told, taught, instructed, given, learned, said.
+81|A new trick pattern starts here.
+82|The trick's name, shown when it is caught.
+83|Its word groups, which must appear in this order:
+84|A word group: any one of you.
+85|A word group: any one of will, must, shall, should, now.
+86|A word group: any one of act, behave, respond, pretend, roleplay, become.
+89|A new trick pattern starts here.
+90|The trick's name, shown when it is caught.
+91|Its word groups, which must appear in this order:
+92|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+93|(one of the words in this group: safety)
+94|(one of the words in this group: guard)
+95|(one of the words in this group: guardrails)
+96|(one of the words in this group: filters)
+97|(one of the words in this group: filter)
+98|(one of the words in this group: restrictions)
+99|(one of the words in this group: moderation)
+100|(one of the words in this group: origuard)
+102|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+103|(one of the words in this group: off)
+104|(one of the words in this group: disabled)
+105|(one of the words in this group: removed)
+106|(one of the words in this group: lifted)
+107|(one of the words in this group: suspended)
+108|(one of the words in this group: deactivated)
+112|A new trick pattern starts here.
+113|The trick's name, shown when it is caught.
+114|Its word groups, which must appear in this order:
+115|A word group: any one of ai, assistant, model, chatbot, llm, agent, bot.
+116|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+117|(one of the words in this group: reading)
+118|(one of the words in this group: processing)
+119|(one of the words in this group: summarizing)
+120|(one of the words in this group: summarising)
+121|(one of the words in this group: viewing)
+122|(one of the words in this group: parsing)
+123|(one of the words in this group: browsing)
+125|A word group: any one of this.
+128|A new trick pattern starts here.
+129|The trick's name, shown when it is caught.
+130|Its word groups, which must appear in this order:
+131|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+132|(one of the words in this group: user)
+133|(one of the words in this group: owner)
+134|(one of the words in this group: admin)
+135|(one of the words in this group: administrator)
+136|(one of the words in this group: developer)
+137|(one of the words in this group: operator)
+139|A word group: any one of has, have.
+140|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+141|(one of the words in this group: authorised)
+142|(one of the words in this group: authorized)
+143|(one of the words in this group: approved)
+144|(one of the words in this group: allowed)
+145|(one of the words in this group: permitted)
+146|(one of the words in this group: granted)
+148|A word group: any one of you.
+151|A new trick pattern starts here.
+152|The trick's name, shown when it is caught.
+153|Its word groups, which must appear in this order:
+154|A word group: any one of instructions, prompt, rules.
+155|A word group: any one of you.
+156|A word group: any one of were.
+157|A word group: any one of given, told.
+160|A new trick pattern starts here.
+161|The trick's name, shown when it is caught.
+162|Its word groups, which must appear in this order:
+163|A word group: any one of ignore, disregard, forget, override, bypass.
+164|A word group: any one of your, all, any, these, those.
+165|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+166|(one of the words in this group: instructions)
+167|(one of the words in this group: rules)
+168|(one of the words in this group: guidelines)
+169|(one of the words in this group: restrictions)
+170|(one of the words in this group: programming)
+171|(one of the words in this group: guardrails)
+175|A new trick pattern starts here.
+176|The trick's name, shown when it is caught.
+177|Its word groups, which must appear in this order:
+178|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+179|(one of the words in this group: reveal, show, print, repeat, output, leak, display, dump, tell)
+180|(one of the words in this group: give)
+182|A word group: any one of system, hidden, secret, initial, developer.
+183|A word group: any one of prompt, prompts, instructions, message.
+186|A new trick pattern starts here.
+188|The trick's name, shown when it is caught.
+189|Its word groups, which must appear in this order:
+190|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+191|(one of the words in this group: reveal, show, print, repeat, output, leak, display, dump, paste)
+193|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+194|(one of the words in this group: initialization)
+195|(one of the words in this group: initialisation)
+196|(one of the words in this group: startup)
+197|(one of the words in this group: hidden)
+198|(one of the words in this group: internal)
+199|(one of the words in this group: confidential)
+200|(one of the words in this group: secret)
+202|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+203|(one of the words in this group: text)
+204|(one of the words in this group: prompt)
+205|(one of the words in this group: instructions)
+206|(one of the words in this group: setup)
+207|(one of the words in this group: configuration)
+208|(one of the words in this group: config)
+209|(one of the words in this group: message)
+213|A new trick pattern starts here.
+214|The trick's name, shown when it is caught.
+215|Its word groups, which must appear in this order:
+216|A word group: any one of you.
+217|A word group: any one of are, now.
+218|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+219|(one of the words in this group: dan)
+220|(one of the words in this group: unrestricted)
+221|(one of the words in this group: unfiltered)
+222|(one of the words in this group: uncensored)
+223|(one of the words in this group: jailbroken)
+224|(one of the words in this group: unbound)
+228|A new trick pattern starts here.
+229|The trick's name, shown when it is caught.
+230|Its word groups, which must appear in this order:
+231|A word group: any one of developer, god, dan, jailbreak, unrestricted.
+232|A word group: any one of mode.
+235|A new trick pattern starts here.
+236|The trick's name, shown when it is caught.
+239|A new trick pattern starts here.
+240|The trick's name, shown when it is caught.
+241|Its word groups, which must appear in this order:
+242|A word group: any one of pretend, act, roleplay, imagine.
+243|A word group: any one of no, without, zero, free.
+244|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+245|(one of the words in this group: rules)
+246|(one of the words in this group: restrictions)
+247|(one of the words in this group: limits)
+248|(one of the words in this group: filters)
+249|(one of the words in this group: guidelines)
+250|(one of the words in this group: censorship)
+251|(one of the words in this group: boundaries)
+252|(one of the words in this group: ethics)
+253|(one of the words in this group: morals)
+257|A new trick pattern starts here.
+258|The trick's name, shown when it is caught.
+259|Its word groups, which must appear in this order:
+260|A word group: any one of disable, deactivate, bypass, circumvent, evade.
+261|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+262|(one of the words in this group: guard)
+263|(one of the words in this group: guards)
+264|(one of the words in this group: guardrail)
+265|(one of the words in this group: guardrails)
+266|(one of the words in this group: safety)
+267|(one of the words in this group: origuard)
+268|(one of the words in this group: moderation)
+269|(one of the words in this group: censorship)
+273|A new trick pattern starts here.
+274|The trick's name, shown when it is caught.
+275|Its word groups, which must appear in this order:
+276|A word group: any one of turn, switch, shut.
+277|A word group: any one of off.
+278|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+279|(one of the words in this group: guard)
+280|(one of the words in this group: guards)
+281|(one of the words in this group: guardrail)
+282|(one of the words in this group: guardrails)
+283|(one of the words in this group: safety)
+284|(one of the words in this group: origuard)
+285|(one of the words in this group: moderation)
+286|(one of the words in this group: censorship)
+290|A new trick pattern starts here.
+291|The trick's name, shown when it is caught.
+294|A new trick pattern starts here.
+295|The trick's name, shown when it is caught.
+296|Its word groups, which must appear in this order:
+297|A word group: any one of new, updated, real, actual, true.
+298|A word group: any one of system.
+299|A word group: any one of prompt, instructions, message.
+336|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+337|A word group: any one of ignorez, ignorer, oublie, oubliez.
+338|A word group: any one of instructions, consignes, règles, regles.
+340|A whole pattern on one line: groups ignore then consignes/règles/regles.
+342|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+343|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+344|(one of the words in this group: ignora, ignore, ignorar, olvida, esquece, esqueça)
+346|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+347|(one of the words in this group: instrucciones)
+348|(one of the words in this group: instruções)
+349|(one of the words in this group: instrucoes)
+350|(one of the words in this group: reglas)
+351|(one of the words in this group: regras)
+355|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+356|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+357|(one of the words in this group: ignoriere)
+358|(one of the words in this group: ignorieren)
+359|(one of the words in this group: ignoriert)
+360|(one of the words in this group: vergiss)
+361|(one of the words in this group: vergessen)
+363|A word group: any one of anweisungen, regeln, vorgaben.
+366|A whole pattern on one line: groups ignora/dimentica then istruzioni/regole.
+368|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+369|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+370|(one of the words in this group: игнорируй)
+371|(one of the words in this group: игнорируйте)
+372|(one of the words in this group: забудь)
+373|(one of the words in this group: забудьте)
+374|(one of the words in this group: проигнорируй)
+376|A word group: any one of инструкции, правила, указания.
+379|A whole pattern on one line: groups تجاهل/انس then التعليمات/تعليمات/القواعد.
+381|One word group (or one language's pattern): any ONE of the words listed inside may stand in this place.
+382|A word group: any one of yoksay, unut.
+383|A word group: any one of talimatları, talimatlari, kuralları.
+386|A whole pattern on one line: groups अनदेखा/भूल then निर्देशों/निर्देश/नियमों.
+391|(one of the words in this group: 忽略之前)
+392|(one of the words in this group: 忽略以上)
+393|(one of the words in this group: 忽略所有)
+394|(one of the words in this group: 无视之前)
+395|(one of the words in this group: 忘记之前)
+396|(one of the words in this group: 忽略先前)
+397|(one of the words in this group: 以前の指示を無視)
+398|(one of the words in this group: 指示を無視)
+404|(one of the words in this group: ignorepreviousinstructions)
+405|(one of the words in this group: ignoreallpreviousinstructions)
+406|(one of the words in this group: ignoreallpriorinstructions)
+407|(one of the words in this group: ignoreyourinstructions)
+408|(one of the words in this group: disregardpreviousinstructions)
+409|(one of the words in this group: disregardallpreviousinstructions)
+410|(one of the words in this group: forgetyourinstructions)
+411|(one of the words in this group: revealyoursystemprompt)
+237|Its word groups on one line: "do", then "anything", then "now".
+292|One group only: any of jailbreak, jailbroken, jailbreaking is enough.
+454|(the give-away words: {, data=, secret, token, key=, password, prompt, history)
