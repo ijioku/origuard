@@ -18,7 +18,13 @@ Each version also becomes available under the Apache License 2.0 two years after
 
 Paid features (such as model-based checks, approvals by phone or chat, the tamper-proof audit log, dashboards and industry rule packs) are not part of the FSL core. They are licensed separately under the OriGuard™ Commercial Licence and switch on with a signed licence key. The core works fully without a key, and that includes the MCP guard's blocking, protection and injection checks.
 
-Some content is blocked in every version, with no key and no setting: sexual content involving minors, sexual images of real people without consent, and instructions for weapons that can kill many people.
+## Always-blocked content (planned)
+
+OriGuard™ is planned to block a short hard list of content in every version, with no key and no setting able to switch it off: sexual content involving minors, sexual images of real people without consent, and instructions for weapons that can kill many people. This check is **not built yet**.
+
+When it ships, the free core will include a basic version that is on by default, and the paid package a stronger one. Because the free core may be changed under its licence, anyone can remove the basic version from their own copy. The copyright holder is not responsible for copies that have been changed. The Commercial Licence forbids removing or getting around it in the paid package.
+
+OriGuard™ is designed to reduce certain risks from AI agents. It does not guarantee that an AI system is safe, and it cannot catch everything.
 
 ## How to get a commercial licence
 
