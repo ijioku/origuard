@@ -1,0 +1,15 @@
+4|Strict mode (a safety switch).
+6|A fixed table of the computers OriGuard has a ready-made engine for. Each entry: name -> details.
+7|Windows on Intel/AMD: os, chip (cpu), the Rust "target" name, and the engine file's name (.dll on Windows).
+8|Mac with Apple chips (M1, M2...): file ends .dylib on Mac.
+9|Mac with Intel chips.
+10|Linux on Intel/AMD with glibc (the usual system library): file ends .so on Linux.
+11|Linux on ARM chips (like a Raspberry Pi or cloud ARM servers) with glibc.
+15|Work out this computer's platform name.
+16|Start with system + chip, e.g. "darwin-arm64" (darwin = macOS).
+17|On Windows, add "-msvc" (the Microsoft toolchain the engine was built with).
+18|On Linux:
+20|ask Node which system library this Linux uses (glibc or not)
+21|add "-gnu" for glibc, "-musl" for others (like Alpine)
+23|If the table has this name, give it back; otherwise null (no ready-made engine).
+26|Offer the table and the function to other files.

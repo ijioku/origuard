@@ -137,4 +137,40 @@ Real-world picture: it's like a teacher who reads a note held up to a mirror and
 
 ---
 
+## Part 2: the wrappers (Python and TypeScript)
+
+The engine only decides. The wrappers are the **receptionist** who takes the AI's request to the guard,
+fetches a human if the guard says "ask", and only then opens the door (runs the tool).
+
+```mermaid
+sequenceDiagram
+    participant AI
+    participant Guard as Guard (Python or JS)
+    participant Bridge as Bridge (_native / origuard.node)
+    participant Engine as Rust engine
+    participant Human
+    AI->>Guard: send_money(amount=9000)
+    Guard->>Bridge: policy_for("send_money", [("amount","9000")])
+    Bridge->>Engine: decide(...)
+    Engine-->>Bridge: Block
+    Bridge-->>Guard: "block"
+    Guard-->>AI: [BLOCKED] ... Not run.
+    Note over Guard,Human: If the answer were "ask", Guard would ask the Human first
+```
+
+| Step | File | Find this | What you learn |
+|---|---|---|---|
+| 8 | `bindings/python/src/lib.rs` | `struct Engine`, `#[pymodule]` | how Rust functions are handed to Python |
+| 9 | `bindings/node/src/lib.rs` | `#[napi]` | the same for JavaScript |
+| 10 | `origuard/__init__.py` | `class Guard`, `def call` | check, ask a human, log, then run the tool |
+| 11 | `bindings/node/index.js` | `class Guard`, `async call` | the same in JavaScript |
+| 12 | `origuard/cli.py` | `def check` | the `origuard check rules.zen` command |
+
+Good to know: `origuard/__init__.py` also holds a **pure-Python copy of the engine** (used when the Rust
+engine can't be loaded). At the bottom of the file, if Rust is available, the Python functions are
+swapped for Rust-backed ones. New features (protect:, format:, rate limits) exist only in Rust, so the
+Python copy refuses those lines instead of ignoring them (fail closed).
+
+---
+
 **Now:** do steps 1 and 2 above. **Next:** steps 3 to 5 (the rest of `lib.rs`), then the helper files.

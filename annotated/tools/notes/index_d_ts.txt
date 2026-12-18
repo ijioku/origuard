@@ -1,0 +1,25 @@
+4|A "type" is a promise about what kind of value something is. A Policy is exactly one of these three words.
+7|AskFunction = any function that takes a tool name and its details, and answers true/false (now, or later as a Promise).
+9|An interface is a checklist of fields an options object may have:
+11|path: maybe a text (the ? means "optional")
+13|text: maybe a text
+15|onAsk: maybe an AskFunction
+17|auditLog: maybe a file path
+21|A Tool takes one object of named arguments (type A) and gives back a result (type R), now or later. A and R are "generics": fill-in-the-blank types.
+23|"declare class" = "this class exists (it's written in index.js); here is its shape".
+25|Way 1 to build it: a path, plus options without path/text (Omit removes those fields).
+26|Way 2: one options object.
+27|policyFor takes a tool name and optional arguments, and gives back a Policy.
+29|call takes a tool name, the tool, and its arguments; later gives back the tool's result or a message (string).
+31|wrap takes a list of tool functions...
+32|(funcs = that list, kept with each tool's exact type)
+33|...and gives back a list of guarded tools, each keeping its own argument and result types (plus a possible message).
+35|checkText: text in, [ok?, phrase] out.
+37|checkInput: text in, [ok?, trick] out.
+39|redact: text in, { text, hidden } out.
+41|reminders: text in, a list of texts out.
+45|findWord: text and a word list in, the word found (or "") out.
+47|classify: rule text and optional settings in, three counts out.
+48|cleanName: text in, tidied text out.
+49|terminalAsk is an AskFunction.
+50|ENGINE is always exactly the text "rust".
