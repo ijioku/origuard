@@ -1,0 +1,309 @@
+1|"//!" = a note about this whole file: tests for the MCP guard, first its checks alone...
+2|...then the real program sitting between a pretend AI app (this test) and a pretend tool server.
+4|Use the engine under the short name "core".
+5|Bring in the MCP Guard.
+6|Bring in JSON tools.
+7|Bring in reading and writing tools.
+8|PathBuf = a file path we can build up.
+9|Command = start a program. Stdio = its input/output pipes. Next: RULES, a text over several lines.
+19|The rules end. They allow by default, block any delete_ tool, ask before payments, allow 2 emails an hour, ban a phrase, hide secrets and catch tricks.
+21|KEY = a fake API key for the tests.
+23|A helper: make a fresh guard from RULES.
+24|Read the rules (they must be fine) and make the Guard.
+27|A helper: write one "tools/call" message (an AI app asking to run a tool), as text.
+28|The message: version, id, method...
+29|...and the tool's name and details.
+30|Turn it into text.
+33|A helper: pull the text out of an answer.
+34|Read the line as JSON.
+35|Go to result -> content -> first item -> text...
+36|...as text...
+37|...or "" if missing...
+38|...as an owned text.
+41|A test.
+42|Test: a blocked call never reaches the server.
+43|The app asks to run delete_files.
+44|Nothing is sent to the server.
+45|Instead, an answer goes back to the app.
+46|It says "blocked".
+47|And it is marked as an error.
+50|A test.
+51|Test: an "ask" call is stopped, because the MCP guard has no human to ask (yet).
+52|The app asks for send_money.
+53|Nothing goes to the server.
+54|The answer says it needs a person's OK.
+57|A test.
+58|Test: an allowed call goes through unchanged.
+59|A call to echo.
+60|Pass it through the guard.
+61|Read what was sent to the server.
+62|It's exactly what the app sent.
+63|Nothing was sent back to the app.
+66|A test.
+67|Test: a banned phrase in a tool detail blocks the call.
+68|Pass through the guard a call...
+69|(id 4)
+70|(to echo)
+71|(text with the banned phrase in odd capitals and a dash)
+73|Nothing goes to the server.
+76|A test.
+77|Test: the rate limit stops the third email.
+78|A fresh guard.
+79|For i = 0, 1, 2...
+80|...do this:
+81|send an email call through the guard...
+82|...and look at what goes to the server...
+83|...true if something was sent.
+85|Collect the 3 answers into a list.
+86|The first two went through, the third didn't.
+89|A test.
+90|Test: other messages pass through.
+91|A fresh guard.
+92|A "tools/list" message (which tools do you have?).
+93|It goes on to the server.
+94|A note: text that isn't strict JSON is refused, never passed on unchecked.
+95|Send junk.
+96|Nothing goes to the server.
+97|The app gets error code -32700 (the standard "can't read this" code).
+100|A test.
+101|Test: loose JSON and repeated keys can't sneak a tool call past.
+102|A fresh guard.
+103|A note: NaN ("not a number") isn't JSON, but some readers accept it.
+104|A delete_files call with NaN in it.
+105|It must not reach the server.
+106|A note: a comma at the end of a list, the same.
+107|A delete_files call with a trailing comma.
+108|Refused.
+109|A note: the tool name twice. A reader that keeps the first would run delete_files.
+110|A call with "name" twice.
+111|Refused.
+112|A note: "n\u0061me" is "name" written with a code for the letter a. It still counts as the same key.
+113|A call that sneaks in a second name that way.
+114|Refused.
+115|A note: a server answer we can't read strictly is dropped, not passed on uncleaned.
+116|Check that...
+117|...a server answer with NaN...
+118|...becomes nothing ("").
+122|A test.
+123|Test: a tool call with no id is dropped.
+124|A tool call with no "id".
+125|Pass it through the guard.
+126|Check that...
+127|...the result...
+128|...is:
+129|nothing to the server,
+130|nothing to the app.
+135|A test.
+136|Test: a repeated "method" key can't sneak a call past.
+137|A note: a reader that keeps the first "method" would see tools/list; the guard sees tools/call...
+138|...and passes on only what it checked, so both sides agree.
+139|A message with "method" twice.
+140|Pass it through the guard.
+141|Nothing goes to the server (delete_files is blocked).
+144|A test.
+145|Test: a batch (a list of calls in one message) checks every call.
+146|Build one message...
+147|...a list of two calls:
+148|echo (allowed)...
+149|...and delete_files (blocked).
+151|Pass it through the guard.
+152|Read what was sent to the server.
+153|Only 1 call was sent...
+154|...and it is echo.
+155|The app was told the other was blocked.
+158|A test.
+159|Test: tool results are cleaned.
+160|A fresh guard.
+161|The app calls "leak" (id 8).
+162|The server's answer for id 8...
+163|...holds a fake key.
+164|Pass it back through the guard.
+165|The key is gone.
+166|In its place: "[hidden secret]".
+168|The app calls "inject" (id 9).
+169|The server answers with a trick sentence.
+170|The trick is held back.
+173|A test.
+174|Test: answers to other requests (not tool calls) are left alone.
+175|A "tools list" answer...
+176|...where a tool's description holds the fake key.
+177|As text.
+178|Pass it back through the guard.
+179|Check that...
+180|...what came back...
+181|...is the same as what went in.
+185|A test.
+186|Test: a repeated or retyped id can't carry an uncleaned result.
+187|A fresh guard.
+188|A note: two allowed calls with the same id. Both answers must be cleaned.
+189|Call 1, id 20.
+190|Call 2, also id 20.
+191|The answer for id 20...
+192|...holds the fake key...
+193|...as text.
+194|The first answer is cleaned.
+195|The second is cleaned too.
+196|A note: the server answers id 21 written as text ("21"), not a number.
+197|A call with id 21.
+198|The answer with "21" in quote marks.
+199|Still cleaned.
+200|A note: an answer to an id nobody asked about is cleaned too.
+201|An answer for id 999.
+202|Still cleaned.
+205|A test.
+206|Test: hidden characters and look-alike letters can't dodge tool rules.
+207|For each tricky name:
+208|"dеlete_files" with a Cyrillic "е" that looks like a Latin "e",
+209|with an invisible "zero-width space" inside,
+210|written as deleteFiles,
+211|written as Delete.Files:
+213|pass a call through the guard.
+214|Nothing goes to the server. ("{name:?}" shows the name if it fails.)
+218|A test.
+219|Test: many calls at the same time still respect the rate limit.
+220|Share one guard between threads. Arc = a shared pointer many threads can hold.
+221|A shared counter of calls that passed.
+222|Make 32 threads...
+223|...each doing this:
+224|take its own handles to the guard and the counter,
+225|start a thread ("move" = take those handles with it):
+226|if its email call...
+227|...goes to the server...
+228|...(true if it does)...
+230|...add 1 to the counter.
+234|Collect all 32 threads.
+235|For each thread:
+236|wait for it to finish.
+238|Exactly 2 passed (the limit is 2 per hour), even with 32 at once.
+241|A test.
+242|Test: a tricky request from the server TO the AI is refused.
+243|A fresh guard.
+244|The server asks the AI to write a message ("sampling")...
+245|...containing...
+246|...a trick sentence.
+247|As text.
+248|Pass it through the guard (server-to-app side).
+249|Nothing goes to the app.
+250|A refusal goes back to the server.
+251|It answers id 50.
+252|Its error message...
+253|...as text...
+254|(must exist)
+255|...says "refused".
+258|A test.
+259|Test: an ordinary server request passes, with secrets hidden.
+260|The server asks the AI to summarise...
+261|...a text...
+262|...that holds the fake key.
+263|As text.
+264|Pass it through the guard.
+265|No refusal to the server.
+266|It goes on to the app.
+267|The request is still there.
+268|But the key is hidden.
+271|A test.
+272|Test: lines that are too long are skipped, not kept in memory.
+273|5,000 x's, then a short line.
+274|A reader with a tiny 64-byte buffer.
+275|Read one line, with a cap of 1,000 bytes...
+276|(reading must work)
+277|(and find a line)
+278|The first line is "too long" (Err), and it says it was 5,000 bytes.
+279|Read the next line...
+280|(must work)
+281|(and find a line)
+282|It's "short line".
+283|Check that...
+284|...reading again...
+285|...finds nothing (the end).
+289|A note: from here on, tests run the real program from start to end.
+291|A helper: find the pretend tool server program.
+292|A note: Cargo builds examples into target/<profile>/examples...
+293|...and where the test program sits changes between Rust versions...
+294|...so we search upward from it.
+295|The program name (with .exe on Windows).
+296|The path of this test program.
+297|For each folder above it...
+298|...try <folder>/examples/<name>...
+299|...take the first that is a real file...
+300|...or if none, guess the same folder as the test.
+303|A test.
+304|Test: the whole program, between an app and a server.
+305|A rules file path in the temp folder.
+306|Write RULES into it.
+307|Find the pretend server.
+308|Check that...
+309|...it exists...
+310|...otherwise show this message...
+311|...with its path.
+313|Start the MCP guard program...
+314|...with the rules file...
+315|..."--" (everything after this is the server to start)...
+316|...the pretend server...
+317|...and pipes for its input...
+318|...output...
+319|...and errors.
+320|Start it.
+321|If it can't start, stop with this message.
+322|The pipe we write to (as the app).
+323|The pipe we read from, line by line.
+324|A helper "ask": send one line, get one line back.
+325|write the line,
+326|send it now,
+327|an empty text for the answer,
+328|read one line,
+329|give it back.
+332|Send "initialize" (the first hello).
+333|If the answer doesn't look like a hello:
+334|make a text for the error output,
+335|wait for the program to end,
+336|read everything it wrote as errors,
+337|and stop the test, showing both.
+340|Call echo with "hello".
+341|The server's answer comes through.
+343|Call delete_files.
+344|The answer says blocked.
+345|And the server never ran it.
+347|Call "leak".
+348|Check that...
+349|...the answer...
+350|...has the key hidden.
+353|Call "inject".
+354|The trick is held back.
+355|And its words don't reach the app.
+357|A note: file data (like a picture) passes through untouched.
+358|Call "picture".
+359|The picture data is unchanged, even though it looks like a key.
+361|A note: closing the app's side ends the server too.
+362|Close our input pipe.
+363|The program ends cleanly.
+364|Delete the rules file (ignore any error).
+367|A test.
+368|Test: broken rules never start the server.
+369|A rules file path.
+370|Write a broken rule ("maybe" isn't a valid answer).
+371|Start the MCP guard...
+372|...with the rules...
+373|(--)
+374|...and the pretend server...
+375|...with no input...
+376|...and its errors thrown away...
+377|...and wait for its exit code.
+378|(must run)
+379|The exit code is 1 (failed).
+380|Delete the rules file.
+383|A test.
+384|Test: it refuses to start when the rules ask for the meaning check (a paid add-on it doesn't have).
+385|A rules file path...
+386|...in the temp folder.
+387|Write "protect: meaning".
+388|Start the MCP guard...
+389|(rules)
+390|(--)
+391|(the pretend server)
+392|(no input)
+393|...wait and keep its output...
+394|(or stop with this message).
+395|Delete the rules file.
+396|It did NOT succeed.
+397|The error mentions origuard-pro.
