@@ -97,9 +97,15 @@ it asks the guard, and the guard checks the notebook.
 
 - [x] `core/src/lib.rs` (the heart of the engine)
 - [x] the other `core/src/` files: sensitive, injection, decode, limits, format, checks, json_keys
-- [ ] `core/src/tests.rs` (the engine's own tests)
 - [x] the Python and TypeScript bridges (`bindings/`) and the Python package (`origuard/`)
 - [x] gatekeeper (web server), mcp (MCP guard), licence (licence keys)
+- [x] every test file: `core/src/tests.rs`, `licence/src/tests.rs`, `gatekeeper/tests/`, `mcp/tests/`, `tests/*.py`, `bindings/node/test/`
+- [x] build and settings files: every `Cargo.toml`, `pyproject.toml`, `.gitleaks.toml`, `bindings/node/build.rs`, `build.js`, `pack.js`
+- [x] GitHub's checks: `.github/workflows/build.yml`, and `scripts/third_party_notices.py`
+- [x] demos and examples: `demo.py`, `live_demo.py`, `examples/`, `mcp/examples/fake_server.rs`
+- [x] the meaning-check lab: `bench/meaning/` (run, train, finetune)
+
+Every code file in the repo now has a learning copy here.
 
 ## How this copy is checked
 
@@ -109,3 +115,8 @@ the code itself was not changed by even one character (no output from `diff` = i
 ```bash
 grep -v '^\s*// \^' annotated/core/src/lib.rs | tail -n +3 | diff - core/src/lib.rs
 ```
+
+For Python, TOML and YAML files the mark is `# ^` instead of `// ^`. A few extra checks were run too:
+the explained Rust and Python test files were copied over the real ones and run, and they still pass
+(so no note landed inside a piece of text the tests use). In `build.yml`, a note for a line that ends in `|`
+sits ABOVE that line and starts with "The line BELOW:", because a note under it would break the file.

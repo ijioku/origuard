@@ -192,6 +192,39 @@ flowchart LR
     MCP -->|secrets hidden,<br/>tricks held back| APP
 ```
 
+## Part 4: how OriGuard is proved, built and shipped
+
+The code you read in Parts 1 to 3 says **what** OriGuard does. These files answer two other questions:
+**how do we know it works?** (tests) and **how does it reach people?** (build files). Think of a restaurant:
+the recipes are the code, the taste tester is the tests, and the packing and delivery team is the build files.
+
+| Step | File (inside `annotated/`) | Its job |
+|---|---|---|
+| 19 | `examples/proof.py` | 12 worked examples: rule, input, expected, actual. Start here, it reads like a story |
+| 20 | `core/src/tests.rs` | the engine's own tests: every rule feature, plus 30,000 random "fuzz" texts |
+| 21 | `tests/test_red_team.py` | real attacks (disguised phrases, tricks in 8 languages, hidden keys) and the known gaps |
+| 22 | `tests/test_engines_match.py` | proves the Rust and plain-Python engines give the same answers on thousands of inputs |
+| 23 | `tests/test_guard.py`, `bindings/node/test/guard.test.js` | the Python and JavaScript wrappers, as a user would call them |
+| 24 | `gatekeeper/tests/server.rs`, `mcp/tests/proxy.rs` | the servers, started for real and spoken to over a network or pipes |
+| 25 | `Cargo.toml` files, `pyproject.toml` | how the pieces fit together and become `pip install origuard` |
+| 26 | `bindings/node/build.js`, `pack.js` | how the JavaScript packages are made (made, never uploaded) |
+| 27 | `.github/workflows/build.yml` | GitHub's checks: all tests on Windows, Mac and Linux after every change, plus security scans |
+| 28 | `bench/meaning/` | the lab where small AI models were tested for the paid meaning check |
+
+```mermaid
+flowchart LR
+    CODE["You change code"] --> CI["GitHub checks<br/>(build.yml)"]
+    CI --> T["Tests on Windows,<br/>Mac and Linux"]
+    CI --> S["Security scans"]
+    T -->|all green| PKG["Packages made:<br/>wheels, npm, gatekeeper"]
+    PKG --> KEEP["Kept for download<br/>(not published)"]
+```
+
+One thing found while explaining the tests: in `tests/test_guard.py`, the lines that start the tests when the file is
+run directly sit in the middle of the file. Run that way (`python tests/test_guard.py`), the test groups below them are
+skipped. GitHub's checks use pytest, which runs them all, so nothing is broken there. Moving those two lines to the end
+of the file would fix it.
+
 ---
 
 **Now:** do steps 1 and 2 above. **Next:** steps 3 to 5 (the rest of `lib.rs`), then the helper files.
