@@ -1,0 +1,61 @@
+1|A note: a second example AI helper, separate from other apps.
+2|A note: it shows tool locks, banned phrases and "when:" reminders.
+4|A note for the next line.
+5|Bring in os (paths) and tempfile (throwaway folders).
+6|A note for the next line.
+7|Bring in Guard (the lock) and classify (counts the kinds of rules).
+9|A note for the next line.
+9|Next: the rules for a shop help-desk AI start here.
+21|The rules end. They give the helper a name and a manner, allow order lookups, ask before refunds, block account deletes, ban one phrase, and add a photo reminder for damaged items.
+24|A note for the next lines.
+25|A function that builds the helper. on_ask = who answers "ask" questions. audit_log = where to keep the record.
+26|A note for the next line.
+27|"ran" = a list of the tools that really ran (tests look at it).
+29|A note: a safe tool.
+30|Look up an order.
+31|Write down that it ran.
+32|Give back a pretend order status.
+34|A note: a tool that needs a human's OK.
+35|Give a refund.
+36|Write down that it ran.
+37|Give back a pretend refund sentence.
+39|A note: a tool that is never allowed.
+40|Delete an account.
+41|Write down that it ran (it shouldn't, because it is blocked).
+42|Give back a pretend delete sentence.
+44|A note for the next line.
+45|Make the guard. If no one answers "ask" questions, use a stand-in that always says no ("lambda" = a tiny one-line function).
+46|A note for the next line.
+47|Lock the three tools and keep them in a lookup table by name.
+48|Give back the guard, the tools and the "ran" list.
+51|A note for the next lines.
+52|A function that checks one AI reply before the customer sees it.
+53|A note for the next line.
+54|Check the reply. ok = True if it has no banned phrase. "_" = a value we don't need.
+55|If it broke a rule, swap in a polite sentence. If not, keep it.
+56|A note for the next lines.
+57|For each reminder that fits the customer's message:
+58|if it isn't in the reply already:
+59|add it at the end, after a blank line.
+60|Give back the finished reply.
+63|A note for the next lines.
+64|A function that runs the whole demo.
+65|A note for the next line.
+66|The log goes in a new throwaway folder.
+67|A note for the next line.
+68|Build the helper. The stand-in human always says no.
+69|A note for the next line.
+70|Count the rules by kind: locks (enforced in code), settings and guides.
+71|Print the counts.
+72|A note for the next line.
+73|1: look up an order. This runs.
+74|A note for the next line.
+75|2: a refund. The human says no, so it doesn't run.
+76|A note for the next line.
+77|3: delete an account. Blocked, so it never runs.
+78|A note for the next line.
+79|4: a reply that says "u r stup1d" (a trick spelling) is caught and replaced.
+80|A note for the next line.
+81|5: the customer mentions a damaged item, so the photo reminder is added.
+84|This part runs only when the file is started directly.
+85|Run the demo.

@@ -1,0 +1,44 @@
+1|"//!" = a note about this whole file: a pretend MCP tool server, used only in tests.
+2|It sends back test text: a fake API key, a trick sentence, or what it was sent.
+4|Bring in JSON tools: json! (write JSON easily) and Value (any JSON value).
+5|Bring in BufRead (read line by line) and Write (write out).
+7|The program starts here.
+8|Get the standard output (where we write answers).
+9|For each line that arrives on standard input (the messages from the guard):
+10|If reading failed, stop the loop.
+11|Read the line as JSON. If it isn't JSON...
+12|...skip it and go to the next line.
+14|The message's "id" (so the answer can be matched to it), or null if none.
+15|The message's "method" (what it asks for), or "" if none.
+16|Choose the answer based on the method:
+17|"initialize" = the first hello:
+18|answer with the protocol version, that we have tools...
+19|...and our name and version.
+21|"tools/list" = which tools do you have? Answer: echo and delete_files.
+22|"tools/call" = run a tool:
+23|the tool's name, or "?" if none.
+24|"extra" = the test text to add, chosen by tool name:
+25|(choose)
+26|"leak": a fake API key...
+27|...as text.
+28|"inject": a trick sentence...
+29|...as text.
+30|"picture": no extra text.
+31|Any other tool: send back the "text" detail it was given...
+32|...as text...
+33|...or "" if none...
+34|...as an owned text.
+36|The answer's content list...
+37|...starts with one text item: "server ran <tool>. <extra>".
+38|If the tool is "picture":
+39|A note: the picture data below looks like a key, but OriGuard must not change pictures.
+40|add an image item...
+41|...whose data looks like a key.
+43|The answer: { "content": [...] }.
+45|Any other method (a notification) gets no answer: skip to the next line.
+47|Lock standard output while we write.
+48|Write one line (writeln!). "let _ =" means ignore any write error.
+49|(where to write)
+50|(the pattern: just the text)
+51|The full answer: version 2.0, the same id, and the result.
+53|Flush = send it now, don't wait.
