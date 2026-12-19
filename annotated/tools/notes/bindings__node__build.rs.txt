@@ -1,0 +1,2 @@
+2|A build script: Cargo runs this before building the Node bridge.
+3|let napi set up the linker (the tool that joins compiled pieces) for Node.js

@@ -1,0 +1,35 @@
+# LEARNING COPY of bindings/node/Cargo.toml. Each "# ^" line explains the code line just above it.
+
+[package]
+# ^ This package's details:
+name = "origuard-node"
+# ^ its name
+version = "0.10.0"
+# ^ its version
+edition = "2021"
+# ^ the Rust edition
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+# ^ its licence
+publish = false
+# ^ never publish it by accident
+
+[lib]
+# ^ It builds a library:
+# a native library Node.js loads as a .node file
+crate-type = ["cdylib"]
+# ^ one that Node.js can load (a .node file)
+
+[dependencies]
+# ^ The packages it needs:
+origuard-core = { path = "../../core" }
+# ^ the engine (from this repo)
+napi = { version = "3", default-features = false, features = ["napi4"] }
+# ^ napi, the Rust-to-Node toolkit (version 3), with only the "napi4" level of features (works on older Node versions too)
+napi-derive = "3"
+# ^ napi's helper for the #[napi] labels
+
+[build-dependencies]
+# ^ Packages needed only while building:
+napi-build = "2"
+# ^ napi's build helper (used by build.rs)

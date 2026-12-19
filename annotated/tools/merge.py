@@ -3,8 +3,8 @@ NOTES lines: "N|text" -> comment under source line N. Lone closing brackets get 
 import sys, re
 src, notes, out, rel = sys.argv[1:5]
 ext = src.rsplit('.', 1)[-1]
-mark = '# ^ ' if ext == 'py' else '// ^ '
-head = '#' if ext == 'py' else '//'
+mark = '# ^ ' if ext in ('py','toml','yml','yaml') else '// ^ '
+head = '#' if ext in ('py','toml','yml','yaml') else '//'
 n = {}
 for line in open(notes, encoding='utf-8'):
     line = line.rstrip('\n')
@@ -19,11 +19,11 @@ for i, l in enumerate(lines, 1):
     ind = re.match(r'\s*', l).group(0)
     if i in n:
         res += [ind + mark + t for t in n[i]]
-    elif ext != 'py' and re.fullmatch(r'\s*[\}\)\]]+[;,]?\)?;?', l):
+    elif ext not in ('py','toml','yml','yaml') and re.fullmatch(r'\s*[\}\)\]]+[;,]?\)?;?', l):
         res.append(ind + mark + 'End of this block.')
-    elif ext != 'py' and l.strip() == '} else {':
+    elif ext not in ('py','toml','yml','yaml') and l.strip() == '} else {':
         res.append(ind + mark + 'Otherwise (if the test above was false), do this instead:')
-    elif ext != 'py' and l.strip() == '{':
+    elif ext not in ('py','toml','yml','yaml') and l.strip() == '{':
         res.append(ind + mark + 'The steps for the line above start here.')
 missing = [k for k in n if k > len(lines)]
 if missing: print('notes past end', missing)

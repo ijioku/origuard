@@ -1,0 +1,13 @@
+1|This package's details:
+2|its name
+3|its version
+4|the Rust edition
+6|its licence
+7|never publish it by accident
+8|a one-line description
+10|It builds a program you can run:
+11|the program's name
+12|where its main function is
+14|The packages it needs:
+15|the engine (from this repo)
+16|serde_json, for JSON

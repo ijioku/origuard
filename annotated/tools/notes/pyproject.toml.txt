@@ -1,0 +1,20 @@
+2|[build-system] = how pip builds this package:
+3|it needs maturin (a tool that builds Rust code into Python packages), version 1.5 or newer but below 2
+4|and maturin does the building
+7|[project] = the package's details:
+9|the name
+11|the version
+13|a one-line description
+15|the long description is README.md
+17|the licence
+19|licence files included in every install
+21|a standard label saying the licence isn't a common open-source one
+23|needs Python 3.9 or newer
+25|the author
+27|no other Python packages needed
+30|[project.scripts] = commands this package installs:
+31|"origuard" runs the main function in origuard/cli.py
+34|maturin's settings:
+36|the Python code is in this folder
+38|the compiled Rust part becomes origuard._native
+39|where the Rust bridge's settings are

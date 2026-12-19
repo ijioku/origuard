@@ -1,0 +1,33 @@
+# LEARNING COPY of bindings/python/Cargo.toml. Each "# ^" line explains the code line just above it.
+
+[package]
+# ^ This package's details:
+name = "origuard-python"
+# ^ its name
+version = "0.10.0"
+# ^ its version
+edition = "2021"
+# ^ the Rust edition
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+# ^ its licence
+publish = false
+# ^ never publish it by accident
+
+[lib]
+# ^ [lib] = it builds a library (code other programs load), not a program you run.
+# the compiled file Python imports as origuard._native
+name = "_native"
+# ^ the library's file name, so Python finds it as origuard._native
+crate-type = ["cdylib"]
+# ^ cdylib = a library other languages (here Python) can load
+
+[dependencies]
+# ^ The packages it needs:
+origuard-core = { path = "../../core" }
+# ^ the engine (from this same repo, by its folder)
+origuard-licence = { path = "../../licence" }
+# ^ the licence-key checker (also from this repo)
+# abi3-py39: one compiled file works on every Python from 3.9 up
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
+# ^ PyO3, the Rust-to-Python toolkit, version 0.30, with the features for a Python module that works on Python 3.9 and newer

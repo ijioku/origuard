@@ -1,0 +1,52 @@
+5|Strict mode (a safety switch).
+7|Run other programs.
+8|File tools.
+9|Path tools.
+10|The table of supported computers.
+12|The repo's main folder.
+13|The output folder: dist/.
+14|Read the main package.json (the package's details).
+15|Make dist/ if it doesn't exist.
+18|Pack one folder into a .tgz file (an npm package).
+19|run "npm pack" (npm.cmd on Windows), putting the result in dist/...
+20|(in this folder)
+21|(show its output)
+22|(Windows needs a shell to run npm.cmd)
+27|Copy the legal files into a package folder.
+28|for LICENSE and THIRD-PARTY-NOTICES.md: copy each in
+31|Which package to make (the first word after "node pack.js")?
+32|"main": the main package:
+34|its folder
+35|delete any old copy
+36|make it fresh
+37|its details: a copy of package.json, listing only the files to ship
+38|remove "private" (which would stop publishing)
+39|remove the build scripts (users don't need them)
+40|list every platform package as optional (npm installs only the one that fits the computer)
+41|write the package.json
+42|copy the three code files in
+43|copy the legal files in
+44|pack it
+45|a platform name (like "linux-x64-gnu")?
+46|its details from the table
+47|where the compiled engine is (given, or the usual build place)
+48|its folder
+49|delete any old copy
+50|make it fresh
+51|its package.json:
+52|name, e.g. origuard-linux-x64-gnu
+53|same version as the main package
+54|a description
+55|same licence
+56|its main file is the engine
+57|files to ship
+58|only for this operating system
+59|only for this chip
+60|and, on Linux, only for this system library (... spreads the field in only if there is one)
+62|write the package.json
+63|copy the engine in
+64|copy the legal files in
+65|pack it
+66|anything else:
+67|show how to use it
+68|stop with code 2
