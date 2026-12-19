@@ -173,4 +173,25 @@ Python copy refuses those lines instead of ignoring them (fail closed).
 
 ---
 
+## Part 3: the servers and the licence keys
+
+| Step | File | Find this | What you learn |
+|---|---|---|---|
+| 13 | `gatekeeper/src/main.rs` | `fn main` | starting the web server safely (no rules, no server) |
+| 14 | `gatekeeper/src/lib.rs` | `pub fn handle`, `pub fn serve` | answering /check, /text, /input...; time limits; 64-seat waiting room |
+| 15 | `mcp/src/main.rs` | `fn main` | sitting between an AI app and an MCP server, two directions at once |
+| 16 | `mcp/src/lib.rs` | `fn check_message`, `fn clean_message` | stopping tool calls, cleaning tool results |
+| 17 | `licence/src/lib.rs` | `check_with`, `sign` | signed offline keys (a wax seal anyone can check, only the owner can make) |
+| 18 | `licence/src/main.rs` | `fn main` | the owner's keygen / sign / check tool |
+
+```mermaid
+flowchart LR
+    APP["AI app"] -->|tool call| MCP["origuard-mcp<br/>(customs officer)"]
+    MCP -->|allowed calls only| SRV["MCP server<br/>(the tools)"]
+    SRV -->|tool result| MCP
+    MCP -->|secrets hidden,<br/>tricks held back| APP
+```
+
+---
+
 **Now:** do steps 1 and 2 above. **Next:** steps 3 to 5 (the rest of `lib.rs`), then the helper files.

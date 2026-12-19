@@ -1,0 +1,88 @@
+7|Use the engine under the short name "core".
+8|Borrow the line reader, the Guard and the line-size limit from lib.rs (this package's library).
+9|BufReader (reads in big scoops, faster) and Write (the ability to write).
+10|exit, Command (start another program), Stdio (connect its input/output).
+11|Arc (a shared box) and Mutex (a lock).
+12|Threads: two jobs at the same time.
+14|Print how to use it, then stop ("!" = never comes back).
+15|(the usage line)
+16|(stop with code 2)
+19|The program starts here. MCP is a standard way for AI apps to use tools on "MCP servers"; this program sits in the middle like a customs officer.
+20|The words typed after the program's name, as a list.
+21|Find the "--" that separates our part from the server's command, or else...
+22|...show usage.
+24|"--" must come right after the rules file, and a server command must follow.
+25|(otherwise show usage)
+27|The rules file.
+28|The server's command and its arguments (everything after "--").
+31|Read the rules file, or else...
+32|...say why...
+33|...and stop (the server never starts unguarded).
+35|Read the rules, or else...
+36|...print every mistake...
+37|...and stop.
+39|protect: meaning in the rules?
+40|no meaning checker here: explain...
+41|...and refuse to start.
+43|Make the Guard, in a shared box (both directions use it).
+46|Start the real MCP server program...
+47|(with its arguments)
+48|we will write to its input
+49|we will read its output
+50|its error messages go straight to our screen
+51|start it now
+52|or else, if it can't start:
+53|say why
+54|and stop
+57|The pipe INTO the server, locked and shared (Some = open; becomes None when closed).
+58|The pipe OUT OF the server.
+59|Our own output (to the AI app), locked and shared.
+60|A helper: send one line to the server; gives back true if it worked.
+61|take the lock, or else...
+62|...fail
+64|is the pipe still open?
+65|yes: write the line, push it out, report success
+66|closed: fail
+71|Copies of the shared boxes for the second thread:
+72|(the guard)
+73|(the app side)
+74|(the server side)
+76|Thread 1 (server -> app): runs at the same time as the main loop below.
+77|read the server's output in big scoops
+78|repeat:
+79|read one line (capped in size):
+80|a normal line: use it
+81|a line that was too long:
+82|say it was dropped
+83|next line
+85|the end (or an error): stop
+87|let the guard check and clean the line
+88|anything to send back to the server (a refusal)?
+89|send it
+91|anything for the app?
+92|take the app lock, or stop
+93|write the cleaned line...
+94|...push it out...
+95|...and if that fails...
+97|...stop
+103|The main loop (app -> server): read the app's input.
+104|lock our input for reading
+105|repeat:
+106|read one line (capped):
+107|a normal line
+108|too long:
+109|say it was dropped
+110|next line
+112|the end: stop
+114|let the guard check the line
+115|an answer for the app (a stopped call)?
+116|take the app lock...
+117|...write the answer
+120|a message for the server?
+121|send it; if that fails...
+122|...stop
+127|Close the server's input (take() empties the box), so the server knows we're done.
+128|(closing it)
+131|Wait for thread 1 to finish.
+132|Wait for the server to finish and take its exit code (1 if unknown).
+133|Exit with the same code.

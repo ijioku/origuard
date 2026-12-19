@@ -99,7 +99,7 @@ it asks the guard, and the guard checks the notebook.
 - [x] the other `core/src/` files: sensitive, injection, decode, limits, format, checks, json_keys
 - [ ] `core/src/tests.rs` (the engine's own tests)
 - [x] the Python and TypeScript bridges (`bindings/`) and the Python package (`origuard/`)
-- [ ] gatekeeper, mcp, licence
+- [x] gatekeeper (web server), mcp (MCP guard), licence (licence keys)
 
 ## How this copy is checked
 

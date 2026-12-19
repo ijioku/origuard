@@ -1,0 +1,205 @@
+17|Use the engine under the short name "core".
+18|serde_json = a popular toolkit for reading and writing JSON. json! builds JSON quickly; Map is a JSON object; Value is any JSON value.
+19|Read and Write = the abilities to read from and write to a connection.
+20|TcpListener (waits for connections) and TcpStream (one open connection, like one phone call).
+21|A counter that many threads can change safely at once ("atomic" = can't be half-done).
+22|Arc = a shared box many threads can hold at once (it counts its holders and is thrown away when the last one lets go).
+23|Duration (a length of time) and Instant (a moment in time).
+26|1 MB: the biggest request body accepted (1024 x 1024 bytes).
+29|An Answer is a pair: (status number like 200 or 404, a JSON body).
+31|Build an error answer.
+32|the status, and a JSON body that also says "block" (so a careless app still blocks)
+36|Turn a JSON value into text for the engine.
+37|Which kind of value?
+38|text stays as it is
+39|anything else (numbers, lists, objects) is written as JSON text
+44|Get a text field from a JSON body, e.g. body["tool"].
+45|look it up, and keep it only if it's text
+49|THE MAIN WORK: answer one request (method like GET/POST, path like /check, and the raw body).
+50|a short name for the rules
+52|cut off anything after "?"
+53|which method and path?
+54|GET /health: answer "ok" straight away (a quick "are you alive?" check)
+55|POST to one of the five real addresses: carry on below
+56|a real address but the wrong method:
+57|error 405
+59|anything else:
+60|error 404...
+61|(the status)
+62|(the message)
+66|body too big?
+67|error 413
+69|read the body as JSON, or else...
+70|error 400
+74|the same key written twice?
+75|refuse (error 400)
+77|use the JSON value from now on
+78|which address?
+79|/check: may this tool run?
+80|get "tool", or else...
+81|error 400
+84|an empty object, in case no args were sent
+85|look at "args":
+86|missing or null: use the empty object
+87|an object: use it
+88|anything else: error
+90|turn each argument into a (name, text) pair...
+91|(the conversion)
+94|decide AND count a use in one step (counted unless blocked)
+95|answer:
+96|status 200 (OK)
+97|the tidied tool name and the policy
+100|/input: is this incoming text a trick? (needs "text")
+101|text given: check it
+102|a trick: say so
+103|no trick: ok
+105|no text: error
+107|/redact: hide private data
+108|text given:
+109|hide the data
+110|answer with the new text and what was hidden
+112|no text: error
+114|/text: may the AI send this reply?
+115|text given: check it
+116|banned: say what
+117|fine: ok
+119|no text: error
+121|the only one left: /reminders
+122|text given: answer with the reminders
+123|no text: error
+134|At most 64 connections at once (like 64 seats in a waiting room).
+136|Wait at most 5 seconds for any single read or write.
+138|One whole request may take at most 10 seconds.
+140|Headers may be at most 16 KB.
+143|Compare a given password with the real one in a way that always takes the same time, so an attacker can't guess it letter by letter by timing.
+144|different lengths?
+145|not the same
+147|otherwise go through...
+148|(the given bytes)
+149|(paired with the real ones)
+150|combine every difference into one number (^ marks differences, | collects them), without stopping early
+151|same only if no differences at all
+155|One request, once read: like a parcel unpacked into its parts.
+156|GET or POST
+157|the address, e.g. /check
+158|the headers (extra info lines), names in lowercase
+159|the body bytes
+163|Keep reading bytes until "need" says enough, or time runs out.
+164|the connection
+165|the bytes read so far
+166|the moment we must stop
+167|a test: "do we have enough yet?"
+168|the most bytes allowed
+169|gives back true if we got enough
+170|a 4 KB scoop for reading
+171|while we don't have enough:
+172|out of time, or too much data?
+173|give up
+175|read a scoop:
+176|nothing (connection closed) or an error: give up
+177|got n bytes: add them
+180|got enough
+184|Read one full request, or the error answer to send back.
+185|The deadline: now + 10 seconds.
+186|The bytes read.
+187|Helper: where is the blank line (\r\n\r\n) that ends the headers?
+188|read until the blank line appears...
+189|(from the connection)
+190|(into buf)
+191|(before the deadline)
+192|(the test)
+193|(at most 16 KB)
+195|if that fails: error 408 (too slow)
+197|where the headers end
+198|the headers as text
+199|cut into lines
+200|the first line, cut at spaces ("POST /check HTTP/1.1")
+201|take the method and the path:
+202|(method)
+203|(path)
+205|no method, or a path not starting with "/"?
+206|error 400
+208|the other lines as (name, value) headers:
+209|(cut each at the first ":")
+210|(trim, lowercase the name)
+211|(gather)
+212|Helper: find a header's value by name.
+213|(walk the headers)
+214|(one by one)
+215|(find the name)
+216|(take its value)
+218|"chunked" sending (Transfer-Encoding)? Not supported: a classic place for tricks.
+219|error 411
+221|the body length from Content-Length:
+222|none: 0
+223|a number, or error 400
+225|too big?
+226|error 413
+228|bytes after the headers that were already read
+229|read until the whole body is in, or else...
+230|error 408
+232|cut off anything extra
+233|success: the unpacked request
+234|(method)
+235|(path)
+236|(headers)
+237|(body)
+242|Send one answer and close.
+243|the status's standard word:
+244|(200)
+245|(400)
+246|(401)
+247|(404)
+248|(405)
+249|(408)
+250|(411)
+251|(413)
+252|(anything else, e.g. 503)
+254|the JSON body as text
+255|the HTTP header block:
+256|status line, content type, length, "close after this"
+257|(the body's length)
+259|send the header... (let _ = "ignore any error": the client may be gone)
+260|(as bytes)
+261|...then the body
+262|push it out now
+266|Handle one connection from start to end.
+267|set the 5-second read limit
+268|set the 5-second write limit
+269|try to read the request:
+270|couldn't: use the error answer
+271|read fine:
+272|the Authorization header, if any:
+273|(the headers)
+274|(walked)
+275|(find "authorization")
+276|(take its value)
+277|is the caller allowed?
+278|no password set: yes
+279|a password set: the header must be "Bearer <token>"...
+280|(cut "Bearer ")
+281|...and match the real one (timing-safe)
+283|allowed?
+284|answer the request
+286|error 401
+290|send the answer
+294|Slot: a ticket for one seat in the waiting room. (A "tuple struct": one field, used as .0)
+296|Drop = what happens when a value is thrown away (here: when a connection's thread ends).
+297|when the ticket is thrown away...
+298|...free the seat (count down by 1)
+303|Serve forever.
+304|the engine in a shared box (all threads read the same rules)
+305|the password in a shared box
+306|the open-connection counter, starting at 0
+307|for each new connection:
+308|take it, or skip a failed one
+309|count it; were all 64 seats already taken?
+310|undo the count
+311|set a write time limit
+312|answer "busy" (503)
+313|next connection
+315|give this connection a seat ticket
+316|copies of the shared boxes for its thread
+317|start a new thread for it ("move" = the thread takes these values with it)
+318|hold the ticket for the thread's whole life
+319|answer the connection

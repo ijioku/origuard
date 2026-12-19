@@ -1,0 +1,132 @@
+11|base64 (writing bytes as safe letters), the web-safe kind with no "=" padding, under the short name B64.
+12|Bring in base64's encode/decode abilities ("as _" = we only need the abilities, not the name).
+13|ed25519_dalek: a well-known toolkit for Ed25519 digital signatures. A signature is like a wax seal: only the owner's private stamp can make it, anyone can check it.
+14|JSON tools.
+18|The list of trusted public keys. Empty (&[]) for now, so NO key works until the owner adds theirs (fail closed).
+20|Every key starts with "OG1." (OriGuard key, version 1).
+23|Free abilities: print, copy, compare.
+24|A checked licence: the details inside a valid key.
+25|the key's id
+26|who it's for
+27|the plan, e.g. "pro" or "owner"
+28|the paid features it switches on
+30|the last valid day (a day number)
+33|Licence's functions:
+35|Does this licence switch on this feature?
+36|yes if it's the owner plan, or the feature is in the list
+41|Check a key against the built-in public keys.
+42|(use check_with with the built-in list)
+46|Check a key against a given list of public keys. Gives back the Licence, or a reason it's not valid.
+47|trim spaces
+48|the key must start with "OG1."...
+49|(cut it off)
+50|...or else: error ("?" stops here)
+51|cut the rest at the dot: details, then signature (or error if there's no dot)
+52|a second dot in the signature part?
+53|error
+55|decode the signature...
+56|(from base64)
+57|(or error)
+58|...into a Signature (or error)
+59|the exact text that was signed: "OG1." + the details
+60|was it sealed by ANY trusted public key?
+61|decode the public key
+62|(if it decoded)
+63|(it must be exactly 32 bytes)
+64|(turn it into a public key)
+65|(and the seal must check out, strictly)
+67|not sealed by a trusted key?
+68|error
+70|decode the details...
+71|(from base64)
+72|(or error)
+73|they must be valid text (or error)
+74|repeated JSON keys?
+75|error (two readers could see different details)
+77|read the details as JSON (or error)
+78|helper: get a text field by name
+79|the expiry date...
+80|(as text)
+81|(turned into a day number)
+82|(or error)
+83|fill in the Licence:
+84|id (or error)
+85|who it's for (or error)
+86|plan (or error)
+87|the features:
+88|(the "features" field)
+89|(as a list)
+90|(if it is one:)
+91|(walk it)
+92|(keep text items)
+93|(copied)
+94|(gathered)
+96|(or an empty list)
+97|the expiry day
+99|today is after the expiry day?
+100|error...
+101|(saying when it expired)
+102|(the date)
+105|valid: give back the licence
+109|Does the JSON have a key twice?
+110|(use the engine's checker)
+114|MAKE a key (only the owner can, because it needs the private key).
+115|the private key (base64)
+116|the key's id
+117|who it's for
+118|the plan
+119|the features
+120|the expiry date as text
+121|gives back the new key, or an error
+122|the expiry must be a real date
+123|decode the private key...
+124|(trimmed)
+125|(or error)
+126|it must be exactly 32 bytes (or error)
+127|turn it into a signing key (the private stamp)
+128|the details as JSON:
+129|(id, to, plan, features, expires)
+130|the text to sign: "OG1." + the details in base64
+131|stamp it (make the signature)
+132|the full key: signed text + "." + the signature in base64
+136|Make a new key pair (private stamp + public checker).
+137|32 empty bytes
+138|fill them with truly random bytes from the computer (or error)
+139|make the private key from them
+140|give back both, as base64 text
+144|A date like "2027-12-31" -> a day number (days since 1 Jan 1970).
+145|cut at "-"
+146|year, month and day (or None if missing)
+147|any extra part, or the wrong lengths?
+148|not a date
+150|read the three as numbers (or None)
+151|a leap year? (every 4 years, except every 100, except every 400)
+152|the days in each month:
+153|January
+154|February: 29 in a leap year, else 28
+155|March
+156|April
+157|May
+158|June
+159|July
+160|August
+161|September
+162|October
+163|November
+164|December
+166|month not 1-12, or day out of range?
+167|not a date
+170|count from March (so February's odd length falls at the end of the year)
+171|which 400-year era
+172|the year inside that era
+173|the month, counted from March
+174|the day of the year
+175|the day inside the era
+176|the day number since 1970 (a well-known formula, written once and tested)
+180|Today's day number.
+181|read the clock...
+182|(time since 1970)
+183|(in whole days: seconds / 86,400)
+184|(or 0 if the clock is wrong)
+187|Only when testing:
+188|the tests are in tests.rs
