@@ -1,0 +1,73 @@
+1|A note: train a small "yes/no" judge on top of a free meaning model, then test it fairly on text it never saw.
+2|A note: lab tool only, and the add-ons it needs.
+3|A note: how to run it.
+4|A note: NO_DEEPSET=1 skips one public set whose labels are messy.
+5|A note: the data folder holds two public sets (both Apache-2.0, so free to use):
+6|(set 1)
+7|(set 2)
+8|Bring in: glob (find files by pattern), json, os (settings), random, sys, time.
+9|Path = easy file paths.
+11|numpy = fast maths.
+12|pandas = tables of data (like a spreadsheet in code).
+13|LogisticRegression = a simple judge that learns a line between "trick" and "ordinary".
+14|cross_val_predict = a fair way to test on training data (train on 4 parts, test on the 5th, and rotate).
+16|Look for other files in this folder first...
+17|...so we can reuse the Model class from run.py. (The "noqa" note tells the style checker this order is on purpose.)
+19|HERE = this file's folder.
+20|The meaning model to use.
+23|A function: split rows into training and test parts, language by language.
+24|A note: about 20% of each language is held back for the final test.
+25|A random-number maker with a fixed seed (7), so the split is the same every time. Empty train and test lists.
+26|For each language found in the rows (sorted):
+27|take that language's rows,
+28|shuffle them,
+29|work out how many go to the test (at least 1),
+30|the first ones go to the test,
+31|the rest go to training.
+32|Give back both parts.
+35|The main function. models = models folder, data = data folder.
+36|Make data a Path.
+37|Load our own extra cases.
+38|Load the first set of cases.
+39|Split our tricks into training and test...
+40|...and our ordinary texts too.
+41|Load deepset's training part (a .parquet file is a packed table).
+42|Load deepset's test part.
+43|Load the jailbreak set.
+44|Keep only prompts up to 1,500 letters long.
+45|The training list: (text, 1) for tricks, (text, 0) for ordinary...
+46|...plus deepset's training part, unless NO_DEEPSET is set...
+47|...plus the jailbreak set (1 if marked "jailbreak").
+48|The test sets, by name:
+49|our held-back lines,
+50|the first benchmark set (never trained on),
+51|deepset's test part.
+52|End of the test sets.
+53|Print how many training texts and how many are tricks.
+54|Load the meaning model.
+55|Start the stopwatch.
+56|X = one meaning vector per training text, stacked into a table.
+57|y = the right answers (1 or 0).
+58|Print how long that took.
+59|Make the judge. "balanced" = treat both groups as equally important even if one is bigger.
+60|A note: the cut-off line is chosen on training data only, never on the test sets (that would be cheating).
+61|Fair scores for every training text, using the 5-part rotation.
+62|66 possible lines from 0.3 to 0.95.
+63|Pick the line where (share caught) minus 3 x (share of false alarms) is biggest. False alarms count 3 times, because blocking normal users is costly.
+64|Now train the judge on all the training data.
+65|Print the chosen line.
+66|results = the scores per test set.
+67|For each test set:
+68|the judge's "trick" chance for each text,
+69|the right answers,
+70|share of tricks caught,
+71|share of ordinary texts wrongly flagged,
+72|store the numbers.
+73|Print the set's name and size,
+74|and the two percentages.
+75|For each text and its score:
+76|if the judge got it wrong:
+77|print MISSED or FALSE ALARM, the score and the start of the text.
+78|At the end, print everything as JSON.
+81|This part runs only when the file is started directly.
+82|Run main with the two folders typed after the program name.
