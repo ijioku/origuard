@@ -1,0 +1,6 @@
+7|[workspace] = this folder holds several Rust packages that are built together, like rooms in one house.
+8|The list of packages (rooms) in the workspace.
+9|Use Cargo's newer, stricter way of choosing package features.
+11|Settings for "release" builds (the finished, optimised version people use).
+13|lto = "link-time optimisation": look across all the code at once to make it smaller and faster.
+14|Build as one piece instead of many: slower to build, but a faster engine.

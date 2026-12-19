@@ -1,0 +1,61 @@
+# LEARNING COPY of pyproject.toml. Each "# ^" line explains the code line just above it.
+
+# Build with maturin: it compiles the Rust engine and packs it with the Python code into one install
+[build-system]
+# ^ [build-system] = how pip builds this package:
+requires = ["maturin>=1.5,<2"]
+# ^ it needs maturin (a tool that builds Rust code into Python packages), version 1.5 or newer but below 2
+build-backend = "maturin"
+# ^ and maturin does the building
+
+# Basic package details so developers can install OriGuard with pip
+[project]
+# ^ [project] = the package's details:
+# Package name used with pip install
+name = "origuard"
+# ^ the name
+# Current version
+version = "0.10.0"
+# ^ the version
+# Short plain-English description of what OriGuard does
+description = "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders."
+# ^ a one-line description
+# Show README.md as the package description page
+readme = "README.md"
+# ^ the long description is README.md
+# Source-available licence: free except for competing products; each version becomes Apache 2.0 after two years
+license = { text = "FSL-1.1-ALv2" }
+# ^ the licence
+# Files shipped inside every wheel: OriGuard's licence and the notices for the open-source Rust pieces compiled in
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+# ^ licence files included in every install
+# Explicitly mark as proprietary in package metadata
+classifiers = ["License :: Other/Proprietary License"]
+# ^ a standard label saying the licence isn't a common open-source one
+# Minimum Python version required (no extra Python packages; the Rust engine ships inside the install)
+requires-python = ">=3.9"
+# ^ needs Python 3.9 or newer
+# Package author and copyright owner
+authors = [{ name = "Amarachukwu Chikwekwem" }]
+# ^ the author
+# No third-party runtime dependencies needed
+dependencies = []
+# ^ no other Python packages needed
+
+# The "origuard" command: origuard check rules.zen
+[project.scripts]
+# ^ [project.scripts] = commands this package installs:
+origuard = "origuard.cli:main"
+# ^ "origuard" runs the main function in origuard/cli.py
+
+# Where maturin finds the Python code and the Rust bridge
+[tool.maturin]
+# ^ maturin's settings:
+# the origuard/ folder next to this file is the Python package
+python-source = "."
+# ^ the Python code is in this folder
+# the compiled Rust engine lands inside the package as origuard._native
+module-name = "origuard._native"
+# ^ the compiled Rust part becomes origuard._native
+manifest-path = "bindings/python/Cargo.toml"
+# ^ where the Rust bridge's settings are

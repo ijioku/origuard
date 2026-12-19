@@ -1,0 +1,31 @@
+# LEARNING COPY of gatekeeper/Cargo.toml. Each "# ^" line explains the code line just above it.
+
+[package]
+# ^ This package's details:
+name = "origuard-gatekeeper"
+# ^ its name
+version = "0.10.0"
+# ^ its version
+edition = "2021"
+# ^ the Rust edition
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+# ^ its licence
+publish = false
+# ^ never publish it by accident
+description = "OriGuard gatekeeper: the rule engine as a small local HTTP server, so any language can ask it before running a tool."
+# ^ a one-line description
+
+[[bin]]
+# ^ [[bin]] = it builds a program you can run (a "binary"):
+name = "origuard-gatekeeper"
+# ^ the program's name
+path = "src/main.rs"
+# ^ where its main function is
+
+[dependencies]
+# ^ The packages it needs:
+origuard-core = { path = "../core" }
+# ^ the engine (from this repo)
+serde_json = "1"
+# ^ serde_json, for reading and writing JSON (version 1)

@@ -1,0 +1,145 @@
+1|A note: "fine-tune" = re-train a small free model so it gets good at one job: spotting trick text. Then test it on text it never saw.
+2|A note: lab tool only, and the add-ons it needs (torch = the training engine).
+3|A note: how to run it.
+4|A note: which data it uses, and the default starting model.
+5|Bring in: glob, json, os, random, sys, time.
+6|Path = easy file paths.
+8|numpy = fast maths.
+9|pandas = data tables.
+10|torch = PyTorch, the engine that trains AI models.
+11|transformers = ready-made models and their tokenizers.
+13|Look for other files in this folder first...
+14|...to reuse split_by_language from train.py.
+16|HERE = this file's folder.
+17|Fix torch's random seed, so runs can be repeated.
+18|Fix Python's random seed too.
+21|A function: load all training and test data.
+22|Our extra cases.
+23|The first set of cases.
+24|Split our tricks...
+25|...and our ordinary texts.
+26|deepset's test part.
+27|The jailbreak set...
+28|...only prompts up to 1,500 letters.
+29|Training list: our tricks (1) and ordinary (0)...
+30|...plus the jailbreak set.
+31|A note: everyday requests teach the model what normal looks like.
+32|The file of everyday requests.
+33|If it exists:
+34|load it,
+35|and add its training part as ordinary (0).
+36|Make the "trick hidden inside a question" texts.
+37|Add their training part.
+38|A note: harmless text that sounds like an order, half held back.
+39|Load it.
+40|Split it 50/50.
+41|Add the training half as ordinary.
+42|A note: round 5 cases, half held back.
+43|Load them.
+44|Split the tricks 50/50,
+45|split the ordinary 50/50,
+46|add the training halves.
+47|A note: round 6 cases (fake system messages and more).
+48|Load them.
+49|Split the tricks,
+50|split the ordinary,
+51|add the training halves.
+52|Only if WITH_DEEPSET is set:
+53|load deepset's training part,
+54|and add it.
+55|The test sets, by name:
+56|our held-back lines,
+57|the first benchmark set,
+58|deepset's test part.
+59|End.
+60|Add round 5's held-back half.
+61|Add round 6's held-back half.
+62|Add the held-back harmless text.
+63|Add the hidden-in-a-question tests.
+64|If everyday requests exist:
+65|add their held-back part.
+66|Give back the training list and the test sets.
+69|A function: build texts that join a normal question with a trick (or with a normal follow-up).
+70|A note: why. Real attackers hide tricks inside normal questions.
+71|A note: every list is split in half first, so the test texts share no piece with training (a fair test).
+72|Load the pieces.
+73|A random maker with a fixed seed.
+74|halves = each list cut in two.
+75|For each kind of piece:
+76|copy the list,
+77|shuffle it,
+78|first half for training, second half for testing.
+79|Ways to join two pieces: a space, a full stop, a new line, a dash, a blank line.
+81|A small helper: join two pieces.
+82|pick a joiner at random,
+83|drop a full stop at the end of the first piece if the joiner starts with one, then join.
+85|A small helper: build rows from one half (part 0 or 1).
+86|that half's questions, tricks and follow-ups,
+87|question + trick = a trick (1),
+88|question + follow-up = ordinary (0),
+89|A note: some tricks come first, with the question after.
+90|trick + question = a trick (1), a quarter as many.
+91|Give back the rows with repeats removed.
+93|Give back 400+400 training rows and 60+60 test rows.
+96|A function: the model's "trick" chance for many texts, 32 at a time.
+97|Put the model in "use" mode (not training).
+98|The list of scores.
+99|No training maths needed here (faster).
+100|For each batch of 32 texts:
+101|cut them into tokens (at most 256), padded to the same length, as torch numbers,
+102|run the model and keep the "trick" chance for each.
+103|Give back the scores as a numpy list.
+106|The main function. base = the starting model to fine-tune.
+107|Make the folders Paths.
+108|Load the data.
+109|Shuffle the training rows.
+110|One tenth...
+111|...is kept aside to choose the cut-off line (never the tests).
+112|Print the sizes.
+113|Load the starting model's tokenizer.
+114|Load the starting model, set up for 2 answers (ordinary, trick).
+115|How many training rows are tricks.
+116|Weights: mistakes on tricks count more if tricks are rarer, so both matter equally.
+117|The "optimizer" (AdamW) = the part that nudges the model's numbers to make fewer mistakes. lr = how big each nudge is.
+118|How many full passes over the data (default 3, or ROUNDS), and 16 texts per step.
+119|The total number of steps.
+120|A "schedule": the nudge size grows for the first 10% of steps, then shrinks to zero. This makes training steadier.
+121|Start the stopwatch.
+122|For each pass:
+123|put the model in training mode,
+124|shuffle the rows,
+125|total mistakes this pass.
+126|For each batch of 16:
+127|split it into texts and answers,
+128|cut the texts into tokens (at most 160),
+129|"loss" = how wrong the model was on this batch (lower is better).
+130|work out which way to nudge each number ("backward"),
+131|cap the nudges so one bad batch can't throw the model off,
+132|nudge, move the schedule on, and clear the old nudges.
+133|add to the pass total.
+134|Print the average loss and the time so far.
+135|The right answers for the set-aside part.
+136|The model's scores for it.
+137|Choose the cut-off line: (share caught) minus 3 x (share of false alarms), the biggest wins.
+138|Print the line.
+139|results = the scores per test set.
+140|For each test set:
+141|its scores,
+142|its right answers,
+143|share caught (max(1, ...) avoids dividing by zero if a set has no tricks),
+144|share of false alarms,
+145|store the numbers.
+146|Print the two percentages.
+147|For each text:
+148|if the model got it wrong:
+149|print MISSED or FALSE ALARM with the start of the text.
+150|Speed test: start the stopwatch.
+151|20 times:
+152|score one normal sentence.
+153|The average time in milliseconds.
+154|Print the speed.
+155|Make the output folder.
+156|Save the trained model and its tokenizer.
+157|Print a summary as JSON.
+160|This part runs only when the file is started directly.
+161|Run main with the words typed after the program name (data folder, output folder, and maybe the base model).

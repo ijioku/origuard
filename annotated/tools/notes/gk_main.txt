@@ -1,0 +1,40 @@
+4|Use the engine under the short name "core".
+5|TcpListener = a "phone line" that waits for network connections.
+6|exit = stop the program with an exit code.
+8|Print how to use the program, then stop. "-> !" means "this function never comes back".
+9|Print the usage line to the error screen (eprintln!).
+10|Stop with code 2 (= "used wrongly").
+13|The program starts here.
+15|The words typed after the program name (skip(1) skips the program's own name).
+16|Three boxes: the rules file (none yet), the host (default 127.0.0.1 = this computer only), the port (door number, default 7878).
+17|For each word typed:
+18|which word is it?
+19|--port: the next word is the port (or show usage if missing)
+20|--host: the next word is the host
+21|-h or --help: show usage
+22|the first other word is the rules file
+23|anything else: show usage
+26|No rules file given? Show usage.
+29|Read the rules file, or else...
+30|...print why it couldn't be read...
+31|...and stop with code 1 (fail closed: no rules, no server).
+33|Read the rules, or else...
+34|...print every mistake...
+35|...and stop.
+37|protect: meaning in the rules?
+38|the gatekeeper has no meaning checker: explain...
+39|...and refuse to start.
+41|Read the ORIGUARD_TOKEN password from the computer's settings...
+42|(if it's set)
+43|(and not empty)
+45|The full address, e.g. "127.0.0.1:7878".
+46|Start listening there, or else...
+47|...say why it failed...
+48|...and stop.
+50|Listening to other computers without a password?
+51|warn loudly (anyone on the network could ask it questions)
+54|The real address being listened on...
+55|(ask the listener)
+56|(or the one we asked for, if that fails)
+57|Say it's ready.
+58|Start serving requests forever (the serve function in lib.rs).

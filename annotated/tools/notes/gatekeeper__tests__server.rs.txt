@@ -1,0 +1,219 @@
+1|A note: these tests check the gatekeeper web server. First its answers alone, then the real server over the network.
+2|Bring in "handle", the function that answers one request.
+3|Bring in JSON tools.
+4|Bring in reading and writing tools.
+5|TcpStream = a network connection (like a phone call to the server).
+6|Child = a running program we started. Command = how to start one. Stdio = its input/output pipes.
+8|RULES = the test rules. Next: allow small payments, block over 5000 (the "\" at the line end carries the text on to the next line)...
+10|...ask before emails, ban a phrase, a reminder about eating, hide emails and catch tricks.
+12|A helper: build a fresh engine from RULES.
+13|Read the rules (they must be fine) and wrap them in an Engine.
+16|A helper: send a POST request with a JSON body. Gives back (status number, answer).
+17|Call handle with fresh rules, "POST", the path, and the body as bytes.
+20|A test.
+21|Test: /check uses the "where" rules.
+22|Check that...
+23|...a POST...
+24|...to /check...
+25|...for send_money of 100...
+27|...gets the answer's "policy"...
+28|...which must be "allow".
+30|Next:
+32|(to /check)
+33|"Send Money" (odd capitals) of 9000...
+35|(the policy)
+36|...must be "block".
+38|Next:
+40|(to /check)
+41|An amount written "9,000" (with a comma)...
+43|(the policy)
+44|...must still be "block".
+46|Next:
+47|send_email...
+48|...must be "ask".
+50|Next:
+51|A tool with no rule...
+52|...gets the default, "ask".
+56|A test.
+57|Test: rate limits count each allowed check.
+58|Make an engine...
+59|...from rules that...
+60|...allow ping, but block it after 2 an hour...
+61|(the file name for messages)
+63|(they must be fine)
+65|A helper "ask" that checks ping once and gives back the policy:
+66|call handle...
+67|(the engine)
+68|(POST)
+69|(/check)
+70|(the body: tool ping)
+72|(take the answer's policy)
+73|(a copy of it)
+75|1st: allowed.
+76|2nd: allowed.
+77|3rd: blocked (over the limit).
+80|A test.
+81|Test: the /text, /reminders, /input and /redact answers.
+82|Check that...
+83|"u r us3l3ss" (a trick spelling) sent to /text...
+84|...is caught, naming the phrase.
+86|"thanks" is fine.
+87|Next:
+88|"I didnt eat" sent to /reminders...
+89|...gives the eating reminder.
+91|Next:
+92|A trick sent to /input...
+93|...is caught, naming the trick.
+95|Next:
+96|An email address sent to /redact...
+97|...is hidden, and the answer says an email was hidden.
+101|A test.
+102|Test: every mistake gets the answer "block".
+103|For each (status, answer) from these bad requests:
+104|a body that isn't JSON,
+105|no tool name,
+106|details as a list instead of an object,
+107|GET instead of POST,
+108|a path that doesn't exist,
+109|a body one byte too big:
+110|(the engine)
+111|(POST)
+112|(/check)
+113|(MAX_BODY + 1 spaces)
+115|...run this check on each:
+116|the status must be an error (400 or more),
+117|and the policy must be "block" (fail closed).
+121|"///" = a doc note: start the real server on a free port and give back the program and the port.
+122|start: the rules to use, and an optional token (password).
+123|A note: each server gets its own folder, because tests run at the same time.
+124|A counter shared by all tests. "Atomic" = safe to change from many threads at once.
+125|Take the next number (0, 1, 2...).
+126|A folder name in the temp area, using this program's id and the number.
+127|Make the folder.
+128|The rules file path.
+129|Write the rules into it.
+130|Prepare to start the gatekeeper program (Cargo tells us where it was built).
+131|Give it the rules file...
+132|...and port 0 (= "pick any free port")...
+133|...and catch what it prints...
+134|...and its error output.
+135|If a token was given:
+136|set ORIGUARD_TOKEN to it.
+137|If not, make sure ORIGUARD_TOKEN isn't set.
+139|Start it.
+140|An empty text for its first line.
+141|Read from its output...
+142|...one line...
+143|(it must work)
+144|Find the port in that line:
+145|take the part after "127.0.0.1:"...
+146|(the second part)
+147|(it must exist)
+148|...up to the first space...
+149|(the first piece)
+150|(it must exist)
+151|...and turn it into a number.
+153|Give back the program and the port.
+156|A doc note: send one raw web request, give back (status, body).
+157|send: the port and the full request text.
+158|Connect to the server.
+159|Send the request.
+160|An empty text for the reply.
+161|Read the whole reply.
+162|The status number is letters 9 to 12 of "HTTP/1.1 200 OK".
+163|Give back:
+164|the status,
+165|and the body (the part after the blank line between headers and body).
+169|A helper: send a POST with a body, and an optional login line (auth).
+170|Send...
+171|(to this port)
+172|this text, built from a pattern:
+173|the request line, headers, the login line, the body length, a blank line and the body.
+174|(the body length)
+178|A test.
+31|...a POST...
+39|...a POST...
+152|(it must work)
+179|A test.
+180|Test: the real server answers.
+181|Start it.
+182|Send a check:
+183|(port)
+184|(/check)
+185|(send_money of 9000; r#"..."# lets the text hold quote marks)
+186|(no login line)
+188|The status is 200 (OK).
+189|And...
+190|...the answer, read as JSON, its policy...
+191|...is "block".
+193|And...
+194|...sending...
+195|(port)
+196|...a GET to /health...
+198|...its status...
+199|...is 200.
+201|Stop the server.
+204|A test.
+205|Test: when a token is set, requests need it.
+206|Start the server with the token "s3cret".
+207|A small body.
+208|No login: 401 (not allowed).
+209|Next:
+210|the wrong token...
+211|...401.
+213|Next:
+214|the right token...
+215|...200 (OK).
+217|Stop the server.
+220|A test.
+221|Test: broken rules stop the server from starting.
+222|A temp folder.
+223|Make it.
+224|Write a rules file with a typo.
+225|Prepare the gatekeeper...
+226|...with that file...
+227|...run it and wait, keeping its output...
+228|(it must run)
+229|It must NOT succeed.
+230|Its error must mention "line 1" (where the typo is).
+233|A test.
+234|Test: one slow client doesn't stop everyone else.
+235|Start the server.
+236|A note: a client that promises a big body and never sends it.
+237|Connect.
+238|Say "900,000 bytes are coming", then send only one.
+239|(it must work)
+240|Wait 0.3 seconds.
+241|Start a stopwatch.
+242|A normal client sends a check.
+243|It gets 200,
+244|with "ask" (the rule for send_email),
+245|in under 2 seconds (it wasn't stuck behind the slow one).
+246|Stop the server.
+249|A test.
+250|Test: "chunked" bodies (sent in pieces of unknown total size) are refused.
+251|Start the server.
+252|Send...
+253|(port)
+254|...a request with "Transfer-Encoding: chunked".
+256|The status is 411 ("Length Required").
+257|And the answer says block.
+258|Stop the server.
+261|A test.
+262|Test: a key given twice is refused.
+263|A note: why. A program that keeps the FIRST copy would run delete_files after we checked read_file.
+264|A fresh engine.
+265|Send...
+266|(the engine)
+267|(POST)
+268|(/check)
+269|...a body with "tool" twice. (br#"..."# = raw bytes, so quote marks need no escaping.)
+271|Status 400 (bad request).
+272|Policy block.
+273|Send again...
+274|(the engine)
+275|(POST)
+276|(/check)
+277|...a body with "amount" twice (9000 and 5).
+279|Status 400.
+280|Policy block.

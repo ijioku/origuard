@@ -1,0 +1,44 @@
+1|A note: what this file is and how to run it.
+2|A note: nothing real happens. The "AI" is just a fixed list of tries.
+4|A note for the next line.
+5|Bring in Guard, the OriGuard lock, from the origuard package.
+7|A note: the rules come next.
+7|Next: RULES = the rule text. The three quote marks start a text that spans several lines.
+13|The rule text ends here. Rules in it: send_money is blocked, send_email asks a human, read_calendar is allowed, and the phrase "you are useless" is banned.
+16|A note: a fake tool.
+17|A function called send_money. It needs an amount and who to send to.
+18|It only gives back a sentence. No money moves.
+21|A note: another fake tool.
+22|A function called send_email.
+23|It gives back a sentence saying the email was sent.
+26|A note: another fake tool.
+27|A function called read_calendar. It needs nothing.
+28|It gives back a pretend calendar entry.
+31|A note: this tool has no rule, so the default answer ("ask") is used.
+32|A function called delete_files.
+33|It gives back "Deleted <folder>".
+36|A note: a pretend human for the "ask" rules.
+37|The function OriGuard calls when a rule says "ask". It gets the tool's name and details.
+38|A note for the next line.
+39|Print the question, like a pop-up box would.
+40|A note for the next line.
+41|The answer is True only when the tool is send_email.
+42|Print the answer as "yes" or "no".
+43|Give the answer back to OriGuard.
+46|A note for the next line.
+47|Make the guard from the rules, and tell it to use demo_human for "ask" rules.
+48|A note for the next line.
+49|Wrap (lock) the four tools. We get back locked versions, in the same order.
+51|A note: the list of things a tricked AI might try.
+52|"attempts" = a list. Each item is (name, locked tool, the details to pass in).
+53|Try 1: read the calendar, with no details.
+54|Try 2: send an email to a client.
+55|Try 3: send 50,000 to a stranger.
+56|Try 4: delete the C:/Users folder.
+57|The list ends.
+59|A note for the next lines.
+60|For each try in the list:
+61|print which tool the AI tries (\n = start on a new line),
+62|call the locked tool with its details (** spreads the details out) and print what came back.
+64|A note for the next line.
+65|Check a reply that says "you're useless". OriGuard should catch it, because of the never_say rule.

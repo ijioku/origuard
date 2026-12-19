@@ -1,0 +1,31 @@
+# LEARNING COPY of mcp/Cargo.toml. Each "# ^" line explains the code line just above it.
+
+[package]
+# ^ This package's details:
+name = "origuard-mcp"
+# ^ its name
+version = "0.10.0"
+# ^ its version
+edition = "2021"
+# ^ the Rust edition
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+# ^ its licence
+publish = false
+# ^ never publish it by accident
+description = "OriGuard for MCP: sits between an AI app and any MCP server, and checks every tool call against your Orizen rules."
+# ^ a one-line description
+
+[[bin]]
+# ^ It builds a program you can run:
+name = "origuard-mcp"
+# ^ the program's name
+path = "src/main.rs"
+# ^ where its main function is
+
+[dependencies]
+# ^ The packages it needs:
+origuard-core = { path = "../core" }
+# ^ the engine (from this repo)
+serde_json = "1"
+# ^ serde_json, for JSON

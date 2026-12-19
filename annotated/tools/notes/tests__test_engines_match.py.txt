@@ -1,0 +1,101 @@
+1|A note: this test checks that the Rust engine and the plain-Python engine give exactly the same answers.
+2|A note: it runs only when the Rust engine is installed.
+4|A note: what each tool is for.
+5|Bring in json, os, random, subprocess, sys and unittest.
+6|Path = easy file paths.
+8|A note for the next lines.
+9|ROOT = the main project folder.
+10|Look there first for origuard.
+11|Bring in origuard.
+13|A note: the rule files to test, including broken ones, so error messages are compared too.
+14|RULE_TEXTS = a list of rule files. Text pieces side by side are joined into one text. \n = a new line.
+15|File 1: many kinds of rules (block, ask, banned phrases, reminders, default, settings)...
+16|...
+17|...
+18|File 2: full of mistakes (a typo, an unknown answer, an empty name).
+19|File 3: Windows line ends (\r\n), a repeated rule, a comment and blank lines.
+20|File 4: "where" rules with numbers, matches, contains, == and !=...
+21|...
+22|...
+23|...including some broken ones.
+24|File 5: more broken "where" rules...
+25|...
+26|File 6: "#" notes at the end of lines, and "#" inside names and quotes (which must stay)...
+27|...
+28|File 7: allow-lists ("not matches")...
+29|...
+30|...
+31|File 8: "instead:" rules, good and broken...
+32|...
+33|File 9: reminders with odd quote marks.
+34|End of the list.
+36|A note: hand-made tricky texts.
+37|Look-alike letters (Cyrillic "е"), wide letters, Greek capitals, numbers in many forms, file names...
+38|...trick spellings like "u r useless" and "us3l3ss"...
+39|...banned words in disguise ("k1ll", "k i l l"), and harmless words that contain them ("skill")...
+40|...email addresses, sneaky paths ("/srv/a/../b"), web links, and empty texts.
+42|A note for the next lines.
+43|POOL = the letters used to make random texts: common letters, numbers, look-alikes from other alphabets, symbols and line breaks. "* 3" = repeated 3 times, so they come up more often.
+44|WORDS = words to search for in the random texts.
+47|A note for the next lines.
+48|A function: run every test input through the engine and collect all the answers as plain data.
+49|"out" = the list of answers.
+50|For each rule file:
+51|try:
+52|to read it.
+53|Keep what it found: the tool rules, the default, the banned phrases and the reminders.
+54|If the rules are broken:
+55|keep the error message instead.
+56|Also keep how the file's lines are counted by kind.
+57|Make a guard from rule file 1.
+58|For each test text:
+59|keep the text cleaned 3 ways (name, text, squashed), a word search...
+60|...the reply check, the reminders, the tool decision...
+61|...and the count by kind.
+62|A note for the next lines.
+63|For each text:
+64|use it as a tool detail. A banned phrase inside must block the call.
+65|A note for the next lines.
+66|A guard from rule file 4 (the "where" rules).
+67|For each text:
+68|for each tool name:
+69|try the text as every detail, then no details, then None:
+70|keep the decision.
+71|A note for the next lines.
+72|A random maker with a fixed seed (11).
+73|20,000 times:
+74|make a random wildcard pattern (0 to 6 pieces),
+75|and a random tool name (0 to 5 letters).
+76|try:
+77|to make a guard that uses the pattern as a tool name AND in a where rule.
+78|If the pattern is broken:
+79|keep the error,
+80|and go on to the next one.
+81|Keep the decisions for the name, for the detail, and for both.
+82|A note for the next lines.
+83|A guard where anything not listed is allowed, but send_* is blocked and delete_temp is allowed.
+84|For each text, plus some tool names:
+85|keep the decision and whether the name counts as "risky" (like delete, pay, send).
+86|Give back every answer.
+89|A note for the next lines.
+90|Tool names to test for "risky verbs": with and without capitals, dashes, hidden inside words...
+91|...
+92|...
+94|A note for the next line.
+95|The pieces for random wildcard patterns: *, ?, [ ], !, ranges and broken ones.
+98|A note: a fixed seed, so a failure can be repeated exactly.
+99|A function: all the test texts.
+100|A random maker with seed 7.
+101|The hand-made texts plus 3,000 random ones (each 0 to 30 letters from POOL).
+104|Skip unless the Rust engine is installed.
+105|The test group.
+106|Test: Rust and Python agree.
+107|A note for the next lines.
+108|Settings for a second Python program, with the pure-Python engine switched on.
+109|The code it runs: work out all the answers and print them as JSON.
+110|Run it in the main folder and read its answers...
+111|...(capture what it prints, and stop if it crashes).
+112|Work out the same answers here, with the Rust engine. (The JSON round trip makes both look the same, e.g. lists not tuples.)
+113|Compare the answers one by one:
+114|each pair must be equal.
+115|And both lists must be the same length.

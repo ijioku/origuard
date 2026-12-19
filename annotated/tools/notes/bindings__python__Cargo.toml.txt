@@ -1,0 +1,13 @@
+1|This package's details:
+2|its name
+3|its version
+4|the Rust edition
+6|its licence
+7|never publish it by accident
+9|[lib] = it builds a library (code other programs load), not a program you run.
+11|the library's file name, so Python finds it as origuard._native
+12|cdylib = a library other languages (here Python) can load
+14|The packages it needs:
+15|the engine (from this same repo, by its folder)
+16|the licence-key checker (also from this repo)
+18|PyO3, the Rust-to-Python toolkit, version 0.30, with the features for a Python module that works on Python 3.9 and newer

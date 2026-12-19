@@ -1,0 +1,240 @@
+18|Use the engine under the short name "core".
+19|serde_json: read and write JSON (json! builds it, Value is any JSON value).
+20|A dictionary type.
+21|A lock.
+24|Free abilities: print and compare.
+25|The guard's verdict on one line from the app:
+27|maybe a line for the server
+29|maybe a line straight back to the app
+34|The guard's verdict on one line from the server:
+36|maybe a line for the app
+38|maybe a line straight back to the server
+42|Two kinds of requests a server can send to the app's AI. They put text in front of the AI, so they're checked for tricks.
+45|64 MB: the longest line accepted.
+49|Read one line, but never keep more than "max" bytes (so a giant line can't use up memory).
+50|the reader
+51|the limit
+52|gives back: an error, or None (the end), or Some(the line) or Some(Err(its size)) if too long
+53|the line's bytes
+54|how many bytes we've seen
+55|was it too long?
+56|repeat:
+57|look at the next scoop of bytes (without taking them yet)
+58|nothing left?
+59|and nothing seen?
+60|the end
+62|otherwise the last line has no line break: stop here
+64|is there a line break in this scoop?
+65|yes: the part before it, and how much to take (including the break)
+66|no: the whole scoop
+68|count the part
+69|over the limit?
+70|mark it too long
+71|throw away what we kept
+72|otherwise, if not too long...
+73|...keep the part
+75|did the line end in this scoop?
+76|take those bytes out of the reader
+77|if it ended...
+78|...stop
+81|too long?
+82|report its size
+84|a Windows "\r" at the end?
+85|remove it
+87|the line as text
+91|The Guard: the rules plus a list of tool calls waiting for answers.
+92|the engine (rules + counters)
+94|call id -> how many answers are still due (locked, because two threads use it)
+98|Build the message the AI sees when OriGuard stops a call.
+99|a JSON message:
+100|the protocol's version tag (JSON-RPC 2.0, the message format MCP uses)
+101|the id of the call it answers
+102|a tool result:
+103|with one text part: the reason
+104|marked as an error
+110|An id as text, so 7 and "7" count as the same.
+111|which kind?
+112|text: as it is
+113|anything else: written as JSON
+118|An argument value as text (same as in the gatekeeper).
+119|which kind?
+120|text: as it is
+121|anything else: as JSON
+125|The Guard's functions:
+126|make a new Guard
+127|with:
+128|the engine
+129|an empty waiting list
+134|Check one line from the AI app.
+138|read the line as JSON:
+139|valid, and no repeated keys: use it
+140|otherwise:
+141|an empty line?
+142|ignore it quietly:
+143|(nothing for the server)
+144|(nothing for the app)
+147|refuse it:
+148|nothing for the server
+149|tell the app why:
+150|a JSON-RPC error...
+151|...code -32700 ("can't read"), with an explanation
+152|(as text)
+158|a batch (a list of messages)?
+159|two lists: to forward, and answers
+160|for each message:
+161|check it
+162|collect what to forward
+163|collect answers
+165|forward the batch only if something is left
+166|answer the app only if there are answers
+167|give back the verdict
+168|(for the server)
+169|(for the app)
+172|one message: check it
+173|the verdict:
+174|(for the server, as text)
+175|(for the app, as text)
+180|Check one message. Gives back (for the server, for the app).
+181|not a tool call ("tools/call")?
+182|pass it on untouched
+184|take the call's id, or else (no id)...
+186|...say so
+187|...and drop it (fail closed)
+189|the call's details
+190|the tool's name...
+191|(from params.name)
+192|(as text)
+193|(copied)
+194|or else:
+195|stop it:
+196|(nothing for the server)
+197|answer the app:
+198|(for this id)
+199|(with this reason)
+203|the arguments as (name, text) pairs:
+204|none: an empty list
+205|named arguments: convert each
+206|anything else (a plain list):
+207|stop it:
+208|(nothing for the server)
+209|answer the app:
+210|(for this id)
+211|(with this reason)
+216|the tidied name
+218|ask the engine:
+219|(the engine)
+220|decide and count a use in one step (counted only if allowed)
+222|block:
+223|say so on the error screen
+224|the reason...
+225|(the text)
+226|nothing for the server; tell the app why
+228|ask:
+229|say so
+230|the reason: no person can be asked here...
+233|nothing for the server; tell the app why (fail closed)
+235|allow:
+236|take the waiting-list lock:
+237|add 1 answer due for this id
+239|pass the call to the server
+245|Clean one line from the server (simple form).
+246|use the full check, keep only the part for the app (or empty text)
+251|Check one line from the server.
+253|read it as JSON:
+254|valid with no repeated keys: use it
+255|otherwise:
+256|not just empty?
+257|say it was dropped
+259|drop it:
+260|(nothing for the app)
+261|(nothing back)
+265|is it a batch?
+266|a list: check each below
+267|one message:
+268|check it
+269|give back the verdict:
+270|(for the app)
+271|(back to the server)
+275|two lists
+276|for each message:
+277|check it
+278|collect for the app
+279|collect replies
+281|give back the verdict:
+282|(for the app, if any)
+283|(back to the server, if any)
+288|Check one message from the server. Gives back (for the app, back to the server).
+289|its method name:
+290|(look it up)
+291|(as text)
+292|(or "" if none)
+293|(copied)
+294|its id, if any
+295|not one of the two risky server requests?
+296|clean it (if it's a tool result) and pass it on
+298|the rules
+299|any problem found (none yet)
+300|if it has params:
+301|for every text value inside:
+302|hide protected data
+303|(put the cleaned text back)
+304|no problem found yet?
+305|a prompt-injection trick?
+306|note it...
+307|(the reason)
+308|or something banned?
+309|note it
+314|problem and id together:
+315|a problem, with an id:
+316|say so
+317|refuse it back to the server...
+318|...with error code -32600 and the reason
+319|nothing for the app; the refusal goes back
+322|a problem but no id: drop it
+323|no problem: pass it on (with the data hidden)
+328|Clean one answer to a tool call.
+330|it's a request, not an answer?
+331|leave it
+333|take its id, or else...
+334|leave it
+338|was this answer expected (a call we let through)?
+339|lock the list, find this id:
+340|found:
+341|one fewer answer due
+342|none left?
+343|remove the id
+345|yes, expected
+347|not found: not expected
+349|a broken lock: treat it as expected (so it gets cleaned: fail closed)
+351|does it look like a tool result anyway?
+352|(it has a content list or structured content)
+354|neither expected nor tool-result-like?
+355|leave it
+357|take its result part, or else...
+358|leave it
+360|the rules
+361|any problem (none yet)
+362|for every text value inside the result:
+363|hide protected data
+364|(put it back)
+365|no problem yet?
+366|something banned?
+367|note it
+368|or a trick?
+369|note it
+373|was there a problem?
+374|yes:
+375|replace the whole result with a "held back" message
+377|no: pass on the cleaned result
+383|Field names that hold labels or files (pictures, sound), not readable text: skip them.
+386|Run f on every text value inside a JSON value. It calls itself for nested values (recursion). "dyn FnMut" = any function that may change things.
+387|which kind?
+388|text: run f on it
+389|a list: do the same for each item
+390|an object:
+391|(walk its fields, allowed to change them)
+392|(skip the NOT_TEXT fields)
+393|(do the same for each value)
+394|anything else (numbers, true/false, null): nothing to do
+33|Free abilities: print and compare.
+231|(the message text)

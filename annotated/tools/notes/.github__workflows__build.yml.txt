@@ -1,0 +1,180 @@
+1|A note for people reading this file: what it is for.
+2|Another note: the files it makes are only kept for download, nothing is published.
+3|The workflow's name, shown on GitHub's "Actions" tab and next to each pull request.
+5|"on" = WHEN this workflow runs. Think of it like an alarm clock's settings.
+6|Run it when code is pushed...
+7|...to the main branch.
+8|Also run it on every pull request (a proposed change).
+9|And let Dozen start it by hand with a button on GitHub.
+11|"jobs" = the separate pieces of work. Each job runs on its own fresh computer.
+12|A note: what the first job does.
+13|Job 1 is called "test".
+14|"strategy" = how to repeat this job in several ways.
+15|Don't stop the other computers if one fails, so we see every problem at once.
+16|"matrix" = a grid of settings. The job runs once for each row.
+17|Run on 3 kinds of computer: Linux, Mac and Windows.
+18|"runs-on" picks the computer for this copy of the job from the matrix row.
+19|Default settings for every step below:
+20|for "run" steps...
+21|...use the bash shell, even on Windows, so one set of commands works everywhere.
+22|"steps" = the to-do list for this job, done from top to bottom.
+23|Step: download (check out) the OriGuard code onto the fresh computer.
+24|Step: install Rust (the stable version).
+25|Step: install Python...
+26|with these settings:
+27|Python 3.12.
+28|Step: install Node.js (for the JavaScript/TypeScript tests)...
+29|with these settings:
+30|Node version 22.
+31|A step with a name, so it is easy to spot in the log.
+32|Only do it on Linux (once is enough).
+33|Check the list of other people's code we ship (THIRD-PARTY-NOTICES.md) is up to date.
+34|Next step: the Rust tests.
+35|Run the tests of the engine, the gatekeeper server, the MCP guard and the licence keys.
+36|Next step: build the gatekeeper program.
+37|"--release" = the fast, finished version (not the slow debug one).
+38|Step: save files from this computer so Dozen can download them from GitHub.
+39|with these settings:
+40|The download's name, e.g. "gatekeeper-Linux".
+41|Which files to save (the "|" means "a list on the next lines"):
+42|the gatekeeper program on Linux and Mac...
+43|...and on Windows (with .exe).
+44|the licence...
+45|...and the notices for other people's code.
+46|If none of these files exist, fail the step (something went wrong).
+47|Next step: build the Python package with the Rust engine inside it.
+48|Several commands follow on the next lines:
+49|Install maturin (the Rust-to-Python builder) and pytest (the Python test runner).
+50|Install OriGuard from this folder ("-e" = editable, using the code here directly).
+51|Check the Rust engine really loaded. If it fell back to plain Python, fail.
+52|Next step: Python tests using the Rust engine (this also compares Rust and Python answers).
+53|Run every Python test quietly (-q = short output).
+54|Next step: the same tests using the pure-Python engine (the backup engine).
+55|ORIGUARD_PURE_PYTHON=1 forces the backup engine.
+56|Next step: the worked examples that prove each guardrail works.
+57|Run examples/proof.py.
+58|Next step: the JavaScript / TypeScript tests.
+59|Do it inside the bindings/node folder.
+60|Commands:
+61|Build the Node engine.
+62|Run the JavaScript tests.
+64|A note: job 2 makes Python "wheels" (ready-to-install packages). abi3 = one wheel fits Python 3.9 and newer.
+65|Job 2 is called "wheels".
+66|Only start once the "test" job has passed.
+67|Repeat the job in several ways:
+68|keep going if one copy fails.
+69|The grid of settings:
+70|"include" = list each combination by hand:
+71|Linux on normal (x86_64) chips.
+72|Linux on ARM chips (like phones and cloud servers).
+73|Mac with Apple chips (M1 and newer).
+74|Mac with older Intel chips.
+75|Windows 64-bit.
+76|Pick the computer from the row.
+77|The to-do list:
+78|Download the code.
+79|Install Python...
+80|with:
+81|version 3.12.
+82|Use the ready-made maturin tool to build the wheel...
+83|with:
+84|for this row's chip type,
+85|fast finished build, written to the "dist" folder,
+86|and on Linux, make it work on most Linux versions (manylinux).
+87|Save the wheel for download.
+88|with:
+89|its name, e.g. wheel-Linux-x86_64,
+90|from the dist folder.
+92|A note: job 3 makes the JavaScript packages, one per system. Kept as files, not published.
+93|Job 3 is called "npm-packages".
+94|Only after "test" passes.
+95|Repeat in several ways:
+96|keep going if one fails.
+97|The grid:
+98|each combination listed by hand. "smoke: true" = also try installing it.
+99|Linux x64.
+100|Linux ARM.
+101|Mac Apple chip.
+102|Mac Intel. smoke is false: the Apple-chip runner can't run Intel code to try it.
+103|Windows x64.
+104|Pick the computer from the row.
+105|Default settings for "run" steps:
+106|for run steps...
+107|...use bash.
+108|The to-do list:
+109|Download the code.
+110|Install Rust...
+111|with:
+112|the extra "target" (chip type) for this row.
+113|Install Node.js...
+114|with:
+115|version 22.
+116|Step: build the engine.
+117|Compile the Node engine for this row's chip type.
+118|Step: make the package files.
+119|inside bindings/node:
+120|commands:
+121|make the package for this system (e.g. origuard-linux-x64-gnu)...
+122|...and the main "origuard" package that picks the right one.
+123|Step: a "smoke test": install the packages like a real user would, and use them.
+124|Only on rows where smoke is true.
+125|commands:
+126|Make an empty folder and go into it.
+127|Make an empty Node project.
+128|Install the packages we just made (.tgz files) into it.
+129|Run one rule: paying 9 when the limit is 5 must be "block". If not, fail.
+130|Save this system's package for download.
+131|with:
+132|its name, e.g. npm-linux-x64-gnu,
+133|which file.
+134|Save the main package too...
+135|but only once (on the Linux x64 row).
+136|with:
+137|named npm-main,
+138|the file whose name has a version number after "origuard-".
+140|A note: job 4 makes a "source" package for systems with no ready wheel (installing it needs Rust).
+141|Job 4 is called "sdist" (source distribution).
+142|On Linux.
+143|The to-do list:
+144|Download the code.
+145|Use maturin...
+146|with:
+147|the "sdist" command (pack the source code),
+148|into the dist folder.
+149|Save it for download.
+150|with:
+151|named sdist,
+152|from dist.
+154|A note: job 5 runs security scanners.
+155|Job 5 is called "security".
+156|On Linux.
+157|The to-do list:
+158|Download the code...
+159|with:
+160|the WHOLE history (depth 0 = every commit), so old commits get scanned for secrets too.
+161|Install Rust.
+162|Install Python...
+163|with:
+164|version 3.12.
+165|Install Node.js...
+166|with:
+167|version 22.
+168|Step: check Rust add-ons for known security holes.
+169|commands:
+170|install the cargo-audit tool,
+171|run it (it compares our add-ons with a public list of known problems).
+172|Step: check Python code and add-ons.
+173|commands:
+174|install bandit (finds risky Python code) and pip-audit (finds add-ons with known holes),
+175|scan the origuard folder; -ll = only medium and high problems,
+176|check our Python add-ons.
+177|Step: check JavaScript add-ons.
+178|inside bindings/node:
+179|commands:
+180|work out the exact add-on list without running any of their scripts,
+181|fail on problems rated moderate or worse.
+182|Step: look for leaked secrets (like passwords or keys) in every commit.
+183|commands:
+184|download gitleaks version 8.30.0 (a fixed version, so results don't change by surprise),
+185|unpack it,
+186|scan the whole git history. --redact hides any secret it finds in the log.

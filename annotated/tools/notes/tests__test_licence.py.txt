@@ -1,0 +1,31 @@
+1|A note: what these tests prove. Good keys work; changed, expired, unsigned or junk keys are refused.
+2|Bring in: os, subprocess (run another program), sys, tempfile, and unittest (Python's built-in test kit).
+3|Path = easy file paths.
+5|Look for origuard in the main project folder first (this file's folder, one level up).
+6|Bring in origuard.
+8|ROOT = the main project folder.
+9|TOOL = the licence program we built (with .exe on Windows, where os.name is "nt").
+12|Skip these tests unless the Rust engine is in use AND the licence program has been built.
+13|A group of tests called LicenceKeys. unittest.TestCase = the test kit's base blueprint.
+14|"@classmethod" = this function belongs to the whole group, not one test.
+15|setUpClass runs ONCE before all the tests in the group, to prepare.
+16|Make a throwaway folder.
+17|The path for a new private key (the secret "stamp").
+18|Run the licence program's keygen to make a key pair, and capture what it prints.
+19|Pick the public key out of the printed text (the part after "PUBLIC_KEYS): ").
+20|A tiny helper "sign" that runs the program's sign command with our private key and gives back the key text.
+21|A good key: id k1, for Acme, plan pro, feature "meaning", ends in 2099.
+22|An old key that ended in 2020 (expired).
+24|Test: a good key works.
+25|Check it against our public key.
+26|The details must come back right: who it's for, the plan and the features.
+28|Test: bad keys are refused.
+29|Split the good key into its 3 parts: head (OG1), details and signature.
+30|For each bad key: expired, empty, junk, missing signature, changed details, an extra part:
+31|expect a ValueError (a refusal)...
+32|...when checking it.
+34|Test: with no public key built in yet, no key works (the safe starting state).
+35|Expect a refusal...
+36|...when checking without giving a public key.
+39|This part runs only when the file is started directly.
+40|Run the tests.

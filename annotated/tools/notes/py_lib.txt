@@ -1,0 +1,148 @@
+5|Use the engine package (origuard_core) under the short name "core".
+6|PyO3 is the toolkit that lets Rust talk to Python. "prelude::*" brings in its most-used names at once.
+7|PyDict = a Python dictionary, made from Rust.
+10|A nickname for the big bundle parse_rules hands to Python. 'py = "lives as long as we hold Python's attention" (a lifetime).
+11|1. tools: a Python dict, tool -> policy (Bound = a Python object we are holding)
+12|2. conditions: a Python dict, tool -> where rules
+13|3. the default policy as a word
+14|4. the banned phrases
+15|5. the when: rules as (phrases, reminder)
+16|6. the protect: kinds as (kind, "block" or "redact")
+17|7. the rate limits as (tool, max, window, policy)
+18|8. is the injection check on?
+19|9. the format rules as words
+20|10. the meaning check policy ("" if off)
+24|Turn a where-rule value into a Python value. PyResult = Rust's Result, where the error is a Python error.
+25|The answer is Ok(...) of whichever branch matches:
+26|a number becomes a Python float (into_pyobject = "make a Python copy"; ? = stop if that fails)
+27|text becomes a Python str
+28|a list becomes a Python list
+35|#[pyfunction] = "Python may call this function".
+36|Read rule text for Python. py = a pass that proves we may touch Python objects right now.
+37|Ask the engine to read the rules...
+38|...and if it fails, turn the mistakes into a Python ValueError (so Python sees a normal error). ? stops here on error.
+39|A new, empty Python dict for the tools.
+40|For each (tool, policy) in the rules:
+41|put tool -> "allow"/"ask"/"block" into the dict (? = stop if Python complains)
+43|A new, empty Python dict for the where rules.
+44|For each tool and its list of conditions:
+45|a list for this tool
+46|for each condition:
+47|add a 4-part tuple:
+48|the argument name
+49|the operator as text (">", "matches"...)
+50|the value, as a Python value
+51|the policy as a word
+54|put tool -> list into the dict
+56|The when: rules...
+57|(taken from the rules)
+58|(walked one by one, taking ownership: into_iter)
+59|(each turned into (phrases, reminder))
+60|(gathered)
+61|The protect: kinds...
+62|(taken from the rules)
+63|(walked)
+64|(each as (kind name, "block" or "redact"))
+65|(gathered)
+66|The rate limits...
+67|(taken from the rules)
+68|(walked)
+69|(each as (tool, max, window, policy word))
+70|(gathered)
+71|Hand everything back to Python as one tuple, in the order of ParsedRules:
+72|1. tools
+73|2. conditions
+74|3. default
+75|4. banned phrases
+76|5. reminders
+77|6. protect kinds
+78|7. limits
+79|8. injection on/off
+80|9. formats:
+81|(from the rules)
+82|(walked)
+83|(each turned into a word:)
+84|json -> "json"
+85|headings -> "headings A, B"
+87|(gathered)
+88|10. meaning: its policy word, or "" if off (map_or = "use this if empty, else transform")
+93|#[pyclass] = "Python can use this as a class". frozen = it never changes after it is made (safe to share between threads).
+94|The Python class Engine...
+95|...which simply holds the Rust Engine (rules + counters) inside.
+98|#[pymethods] = "Python can call these functions on an Engine object".
+99|The functions of Engine:
+101|#[new] = this is what runs when Python writes Engine(...).
+102|Tell Python the argument names, and that source defaults to "<rules>".
+103|Make a new Engine from rule text.
+104|Read the rules...
+105|...if that worked, wrap them:
+106|...in a new Rust Engine
+108|...if not, turn the mistakes into a Python ValueError
+112|Python names the arguments tool and args; args defaults to None.
+113|May this tool run? Gives back "allow", "ask" or "block".
+114|Ask the Rust engine (as_deref turns Option<Vec<..>> into Option<&[..]>, a borrowed view) and turn the answer into a word.
+118|Make a tally mark for rate limits.
+119|Let the Rust engine count it.
+123|Check a reply. Python gets the banned thing, or "" if fine.
+124|Ask Rust; None becomes "" (Python finds "" easier than None here).
+128|Which reminders does this message trigger?
+129|Ask Rust.
+133|Is this incoming text a trick?
+134|Ask Rust; "" if none.
+138|Hide private data.
+139|Ask Rust; gives back (new text, kinds hidden).
+144|A nickname for one test result row.
+147|Python may call this.
+148|Run the test: lines.
+149|Ask the engine...
+150|...if it worked, turn its results...
+151|(the list of results)
+152|(walked one by one)
+153|(each into a simple tuple Python can read)
+154|(gathered)
+156|...if not, a Python ValueError
+160|Python may call this.
+161|Find a blocked word.
+162|Ask Rust; "" if none.
+166|Python may call this.
+167|Count the three layers.
+168|Ask Rust.
+169|Give back the three counts as a tuple.
+172|Python may call this.
+173|Tidy a tool name.
+174|Ask Rust.
+177|Python may call this.
+178|Clean text.
+179|Ask Rust.
+183|Python may call this.
+184|Make readable versions for the meaning check.
+185|Ask Rust.
+188|Python may call this.
+189|Squash text to letters only.
+190|Ask Rust.
+195|Python may call this.
+196|Python argument names; public_key defaults to None.
+197|Check a licence key, without the internet.
+198|the key text
+199|maybe a test public key
+200|gives back (id, to, plan, features) or a Python error
+201|Today's date (licences expire).
+202|Which public key to check against?
+203|a test key was given: use it
+204|none: use the built-in keys
+206|Then:
+207|if valid, give back its 4 parts
+208|if not, a Python ValueError with the reason
+211|#[pymodule] = "this is the Python module". Its name _native is how Python finds it: origuard._native.
+212|Fill the module m with everything Python may use:
+213|add parse_rules (wrap_pyfunction! wraps a Rust function for Python)
+214|add check_licence
+215|add the Engine class
+216|add run_tests
+217|add find_word
+218|add classify
+219|add clean_name
+220|add clean_text
+221|add squash
+222|add readable_variants
+223|All done, no error.

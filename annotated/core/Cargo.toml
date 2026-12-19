@@ -1,0 +1,21 @@
+# LEARNING COPY of core/Cargo.toml. Each "# ^" line explains the code line just above it.
+
+[package]
+# ^ [package] = this package's details, like a label on a box.
+name = "origuard-core"
+# ^ its name
+version = "0.10.0"
+# ^ its version (0.10.0)
+edition = "2021"
+# ^ which edition (version of the Rust language rules) it uses
+description = "The OriGuard rule engine: reads Orizen (.zen) rules and decides allow, ask or block."
+# ^ a one-line description
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+# ^ its licence
+# not published to crates.io yet
+publish = false
+# ^ don't let anyone publish it to crates.io (Rust's package shop) by accident
+# No third-party crates: the engine stays small and easy to audit
+[dependencies]
+# ^ [dependencies] = other packages it needs. Empty: the engine uses no outside code at all.

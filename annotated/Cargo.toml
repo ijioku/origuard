@@ -1,0 +1,22 @@
+# LEARNING COPY of Cargo.toml. Each "# ^" line explains the code line just above it.
+
+# One Cargo "workspace" holds every Rust piece of OriGuard:
+#   core/            the rule engine itself (reads .zen rules, decides allow / ask / block)
+#   bindings/python/ the thin bridge that lets Python call the engine
+#   bindings/node/   the thin bridge that lets JavaScript and TypeScript call the engine
+#   gatekeeper/      a small HTTP server around the engine, for every other language (Go, Java, C#...)
+#   mcp/             a guard that sits between an AI app and any MCP server and checks every tool call
+[workspace]
+# ^ [workspace] = this folder holds several Rust packages that are built together, like rooms in one house.
+members = ["core", "bindings/python", "bindings/node", "gatekeeper", "mcp", "licence"]
+# ^ The list of packages (rooms) in the workspace.
+resolver = "2"
+# ^ Use Cargo's newer, stricter way of choosing package features.
+
+[profile.release]
+# ^ Settings for "release" builds (the finished, optimised version people use).
+# smaller, faster engine in release builds
+lto = true
+# ^ lto = "link-time optimisation": look across all the code at once to make it smaller and faster.
+codegen-units = 1
+# ^ Build as one piece instead of many: slower to build, but a faster engine.
