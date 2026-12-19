@@ -15,8 +15,12 @@ for line in open(notes, encoding='utf-8'):
 lines = open(src, encoding='utf-8').read().split('\n')
 res = [f'{head} LEARNING COPY of {rel}. Each "{mark.strip()}" line explains the code line just above it.', '']
 for i, l in enumerate(lines, 1):
-    res.append(l)
     ind = re.match(r'\s*', l).group(0)
+    if ext in ('yml','yaml') and l.rstrip().endswith('|') and i in n:
+        # a note under "key: |" would break the text block that follows, so it goes above
+        res += [ind + mark + 'The line BELOW: ' + t for t in n[i]] + [l]
+        continue
+    res.append(l)
     if i in n:
         res += [ind + mark + t for t in n[i]]
     elif ext not in ('py','toml','yml','yaml') and re.fullmatch(r'\s*[\}\)\]]+[;,]?\)?;?', l):

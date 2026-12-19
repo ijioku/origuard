@@ -1,0 +1,368 @@
+# LEARNING COPY of .github/workflows/build.yml. Each "# ^" line explains the code line just above it.
+
+# Builds and tests OriGuard on Windows, Mac and Linux, and makes ready-to-install Python wheels.
+# ^ A note for people reading this file: what it is for.
+# Wheels are kept as downloadable build files only; nothing is published to PyPI or npm.
+# ^ Another note: the files it makes are only kept for download, nothing is published.
+name: build
+# ^ The workflow's name, shown on GitHub's "Actions" tab and next to each pull request.
+
+on:
+# ^ "on" = WHEN this workflow runs. Think of it like an alarm clock's settings.
+  push:
+  # ^ Run it when code is pushed...
+    branches: [main]
+    # ^ ...to the main branch.
+  pull_request:
+  # ^ Also run it on every pull request (a proposed change).
+  workflow_dispatch:
+  # ^ And let Dozen start it by hand with a button on GitHub.
+
+jobs:
+# ^ "jobs" = the separate pieces of work. Each job runs on its own fresh computer.
+  # Rust engine, Python and JavaScript tests on every system
+  # ^ A note: what the first job does.
+  test:
+  # ^ Job 1 is called "test".
+    strategy:
+    # ^ "strategy" = how to repeat this job in several ways.
+      fail-fast: false
+      # ^ Don't stop the other computers if one fails, so we see every problem at once.
+      matrix:
+      # ^ "matrix" = a grid of settings. The job runs once for each row.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # ^ Run on 3 kinds of computer: Linux, Mac and Windows.
+    runs-on: ${{ matrix.os }}
+    # ^ "runs-on" picks the computer for this copy of the job from the matrix row.
+    defaults:
+    # ^ Default settings for every step below:
+      run:
+      # ^ for "run" steps...
+        shell: bash
+        # ^ ...use the bash shell, even on Windows, so one set of commands works everywhere.
+    steps:
+    # ^ "steps" = the to-do list for this job, done from top to bottom.
+      - uses: actions/checkout@v4
+      # ^ Step: download (check out) the OriGuard code onto the fresh computer.
+      - uses: dtolnay/rust-toolchain@stable
+      # ^ Step: install Rust (the stable version).
+      - uses: actions/setup-python@v5
+      # ^ Step: install Python...
+        with:
+        # ^ with these settings:
+          python-version: "3.12"
+          # ^ Python 3.12.
+      - uses: actions/setup-node@v4
+      # ^ Step: install Node.js (for the JavaScript/TypeScript tests)...
+        with:
+        # ^ with these settings:
+          node-version: "22"
+          # ^ Node version 22.
+      - name: Third-party notices are up to date
+      # ^ A step with a name, so it is easy to spot in the log.
+        if: runner.os == 'Linux'
+        # ^ Only do it on Linux (once is enough).
+        run: python scripts/third_party_notices.py --check
+        # ^ Check the list of other people's code we ship (THIRD-PARTY-NOTICES.md) is up to date.
+      - name: Rust engine and gatekeeper tests
+      # ^ Next step: the Rust tests.
+        run: cargo test -p origuard-core -p origuard-gatekeeper -p origuard-mcp -p origuard-licence
+        # ^ Run the tests of the engine, the gatekeeper server, the MCP guard and the licence keys.
+      - name: Build the gatekeeper program
+      # ^ Next step: build the gatekeeper program.
+        run: cargo build --release -p origuard-gatekeeper
+        # ^ "--release" = the fast, finished version (not the slow debug one).
+      - uses: actions/upload-artifact@v4
+      # ^ Step: save files from this computer so Dozen can download them from GitHub.
+        with:
+        # ^ with these settings:
+          name: gatekeeper-${{ runner.os }}
+          # ^ The download's name, e.g. "gatekeeper-Linux".
+          # ^ The line BELOW: Which files to save (the "|" means "a list on the next lines"):
+          path: |
+            target/release/origuard-gatekeeper
+            # ^ the gatekeeper program on Linux and Mac...
+            target/release/origuard-gatekeeper.exe
+            # ^ ...and on Windows (with .exe).
+            LICENSE
+            # ^ the licence...
+            THIRD-PARTY-NOTICES.md
+            # ^ ...and the notices for other people's code.
+          if-no-files-found: error
+          # ^ If none of these files exist, fail the step (something went wrong).
+      - name: Build the Python package with the Rust engine
+      # ^ Next step: build the Python package with the Rust engine inside it.
+        # ^ The line BELOW: Several commands follow on the next lines:
+        run: |
+          python -m pip install maturin pytest
+          # ^ Install maturin (the Rust-to-Python builder) and pytest (the Python test runner).
+          python -m pip install -e .
+          # ^ Install OriGuard from this folder ("-e" = editable, using the code here directly).
+          python -c "import origuard, sys; print(origuard.ENGINE); sys.exit(origuard.ENGINE != 'rust')"
+          # ^ Check the Rust engine really loaded. If it fell back to plain Python, fail.
+      - name: Python tests (Rust engine, plus Rust-vs-Python comparison)
+      # ^ Next step: Python tests using the Rust engine (this also compares Rust and Python answers).
+        run: python -m pytest -q
+        # ^ Run every Python test quietly (-q = short output).
+      - name: Python tests (pure-Python fallback)
+      # ^ Next step: the same tests using the pure-Python engine (the backup engine).
+        run: ORIGUARD_PURE_PYTHON=1 python -m pytest -q
+        # ^ ORIGUARD_PURE_PYTHON=1 forces the backup engine.
+      - name: Worked examples (proof that each guardrail really works)
+      # ^ Next step: the worked examples that prove each guardrail works.
+        run: python examples/proof.py
+        # ^ Run examples/proof.py.
+      - name: JavaScript / TypeScript tests
+      # ^ Next step: the JavaScript / TypeScript tests.
+        working-directory: bindings/node
+        # ^ Do it inside the bindings/node folder.
+        # ^ The line BELOW: Commands:
+        run: |
+          npm run build
+          # ^ Build the Node engine.
+          npm test
+          # ^ Run the JavaScript tests.
+
+  # One wheel per system; abi3 means each works on Python 3.9 and newer
+  # ^ A note: job 2 makes Python "wheels" (ready-to-install packages). abi3 = one wheel fits Python 3.9 and newer.
+  wheels:
+  # ^ Job 2 is called "wheels".
+    needs: test
+    # ^ Only start once the "test" job has passed.
+    strategy:
+    # ^ Repeat the job in several ways:
+      fail-fast: false
+      # ^ keep going if one copy fails.
+      matrix:
+      # ^ The grid of settings:
+        include:
+        # ^ "include" = list each combination by hand:
+          - { os: ubuntu-latest, target: x86_64 }
+          # ^ Linux on normal (x86_64) chips.
+          - { os: ubuntu-latest, target: aarch64 }
+          # ^ Linux on ARM chips (like phones and cloud servers).
+          - { os: macos-latest, target: aarch64 }
+          # ^ Mac with Apple chips (M1 and newer).
+          - { os: macos-latest, target: x86_64 }
+          # ^ Mac with older Intel chips.
+          - { os: windows-latest, target: x64 }
+          # ^ Windows 64-bit.
+    runs-on: ${{ matrix.os }}
+    # ^ Pick the computer from the row.
+    steps:
+    # ^ The to-do list:
+      - uses: actions/checkout@v4
+      # ^ Download the code.
+      - uses: actions/setup-python@v5
+      # ^ Install Python...
+        with:
+        # ^ with:
+          python-version: "3.12"
+          # ^ version 3.12.
+      - uses: PyO3/maturin-action@v1
+      # ^ Use the ready-made maturin tool to build the wheel...
+        with:
+        # ^ with:
+          target: ${{ matrix.target }}
+          # ^ for this row's chip type,
+          args: --release --out dist
+          # ^ fast finished build, written to the "dist" folder,
+          manylinux: auto
+          # ^ and on Linux, make it work on most Linux versions (manylinux).
+      - uses: actions/upload-artifact@v4
+      # ^ Save the wheel for download.
+        with:
+        # ^ with:
+          name: wheel-${{ runner.os }}-${{ matrix.target }}
+          # ^ its name, e.g. wheel-Linux-x86_64,
+          path: dist
+          # ^ from the dist folder.
+
+  # Ready-made TypeScript/JavaScript engine packages, one per system (kept as build files, not published)
+  # ^ A note: job 3 makes the JavaScript packages, one per system. Kept as files, not published.
+  npm-packages:
+  # ^ Job 3 is called "npm-packages".
+    needs: test
+    # ^ Only after "test" passes.
+    strategy:
+    # ^ Repeat in several ways:
+      fail-fast: false
+      # ^ keep going if one fails.
+      matrix:
+      # ^ The grid:
+        include:
+        # ^ each combination listed by hand. "smoke: true" = also try installing it.
+          - { os: ubuntu-22.04, platform: linux-x64-gnu, target: x86_64-unknown-linux-gnu, smoke: true }
+          # ^ Linux x64.
+          - { os: ubuntu-22.04-arm, platform: linux-arm64-gnu, target: aarch64-unknown-linux-gnu, smoke: true }
+          # ^ Linux ARM.
+          - { os: macos-latest, platform: darwin-arm64, target: aarch64-apple-darwin, smoke: true }
+          # ^ Mac Apple chip.
+          - { os: macos-latest, platform: darwin-x64, target: x86_64-apple-darwin, smoke: false }
+          # ^ Mac Intel. smoke is false: the Apple-chip runner can't run Intel code to try it.
+          - { os: windows-latest, platform: win32-x64-msvc, target: x86_64-pc-windows-msvc, smoke: true }
+          # ^ Windows x64.
+    runs-on: ${{ matrix.os }}
+    # ^ Pick the computer from the row.
+    defaults:
+    # ^ Default settings for "run" steps:
+      run:
+      # ^ for run steps...
+        shell: bash
+        # ^ ...use bash.
+    steps:
+    # ^ The to-do list:
+      - uses: actions/checkout@v4
+      # ^ Download the code.
+      - uses: dtolnay/rust-toolchain@stable
+      # ^ Install Rust...
+        with:
+        # ^ with:
+          targets: ${{ matrix.target }}
+          # ^ the extra "target" (chip type) for this row.
+      - uses: actions/setup-node@v4
+      # ^ Install Node.js...
+        with:
+        # ^ with:
+          node-version: "22"
+          # ^ version 22.
+      - name: Build the engine
+      # ^ Step: build the engine.
+        run: cargo build --release -p origuard-node --target ${{ matrix.target }}
+        # ^ Compile the Node engine for this row's chip type.
+      - name: Make the package files
+      # ^ Step: make the package files.
+        working-directory: bindings/node
+        # ^ inside bindings/node:
+        # ^ The line BELOW: commands:
+        run: |
+          node pack.js ${{ matrix.platform }}
+          # ^ make the package for this system (e.g. origuard-linux-x64-gnu)...
+          node pack.js main
+          # ^ ...and the main "origuard" package that picks the right one.
+      - name: Install both packages in an empty project and use them
+      # ^ Step: a "smoke test": install the packages like a real user would, and use them.
+        if: matrix.smoke
+        # ^ Only on rows where smoke is true.
+        # ^ The line BELOW: commands:
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          # ^ Make an empty folder and go into it.
+          npm init -y > /dev/null
+          # ^ Make an empty Node project.
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/bindings/node/dist/*.tgz
+          # ^ Install the packages we just made (.tgz files) into it.
+          node -e "const {Guard}=require('origuard'); const g=new Guard({text:'never_do: pay where amount > 5 = block'}); if (g.policyFor('pay',{amount:9})!=='block') process.exit(1); console.log('ok')"
+          # ^ Run one rule: paying 9 when the limit is 5 must be "block". If not, fail.
+      - uses: actions/upload-artifact@v4
+      # ^ Save this system's package for download.
+        with:
+        # ^ with:
+          name: npm-${{ matrix.platform }}
+          # ^ its name, e.g. npm-linux-x64-gnu,
+          path: bindings/node/dist/origuard-${{ matrix.platform }}-*.tgz
+          # ^ which file.
+      - uses: actions/upload-artifact@v4
+      # ^ Save the main package too...
+        if: matrix.platform == 'linux-x64-gnu'
+        # ^ but only once (on the Linux x64 row).
+        with:
+        # ^ with:
+          name: npm-main
+          # ^ named npm-main,
+          path: bindings/node/dist/origuard-[0-9]*.tgz
+          # ^ the file whose name has a version number after "origuard-".
+
+  # Source package for systems without a ready wheel (needs Rust to install)
+  # ^ A note: job 4 makes a "source" package for systems with no ready wheel (installing it needs Rust).
+  sdist:
+  # ^ Job 4 is called "sdist" (source distribution).
+    runs-on: ubuntu-latest
+    # ^ On Linux.
+    steps:
+    # ^ The to-do list:
+      - uses: actions/checkout@v4
+      # ^ Download the code.
+      - uses: PyO3/maturin-action@v1
+      # ^ Use maturin...
+        with:
+        # ^ with:
+          command: sdist
+          # ^ the "sdist" command (pack the source code),
+          args: --out dist
+          # ^ into the dist folder.
+      - uses: actions/upload-artifact@v4
+      # ^ Save it for download.
+        with:
+        # ^ with:
+          name: sdist
+          # ^ named sdist,
+          path: dist
+          # ^ from dist.
+
+  # Security scanners: known-vulnerable dependencies (Rust, Python, npm), risky Python code, and secrets in history
+  # ^ A note: job 5 runs security scanners.
+  security:
+  # ^ Job 5 is called "security".
+    runs-on: ubuntu-latest
+    # ^ On Linux.
+    steps:
+    # ^ The to-do list:
+      - uses: actions/checkout@v4
+      # ^ Download the code...
+        with:
+        # ^ with:
+          fetch-depth: 0
+          # ^ the WHOLE history (depth 0 = every commit), so old commits get scanned for secrets too.
+      - uses: dtolnay/rust-toolchain@stable
+      # ^ Install Rust.
+      - uses: actions/setup-python@v5
+      # ^ Install Python...
+        with:
+        # ^ with:
+          python-version: "3.12"
+          # ^ version 3.12.
+      - uses: actions/setup-node@v4
+      # ^ Install Node.js...
+        with:
+        # ^ with:
+          node-version: "22"
+          # ^ version 22.
+      - name: Rust dependencies (cargo audit)
+      # ^ Step: check Rust add-ons for known security holes.
+        # ^ The line BELOW: commands:
+        run: |
+          cargo install --locked cargo-audit
+          # ^ install the cargo-audit tool,
+          cargo audit
+          # ^ run it (it compares our add-ons with a public list of known problems).
+      - name: Python code (bandit) and dependencies (pip-audit)
+      # ^ Step: check Python code and add-ons.
+        # ^ The line BELOW: commands:
+        run: |
+          pip install bandit pip-audit
+          # ^ install bandit (finds risky Python code) and pip-audit (finds add-ons with known holes),
+          bandit -q -r origuard -ll
+          # ^ scan the origuard folder; -ll = only medium and high problems,
+          pip-audit .
+          # ^ check our Python add-ons.
+      - name: npm dependencies (npm audit)
+      # ^ Step: check JavaScript add-ons.
+        working-directory: bindings/node
+        # ^ inside bindings/node:
+        # ^ The line BELOW: commands:
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-fund
+          # ^ work out the exact add-on list without running any of their scripts,
+          npm audit --audit-level=moderate
+          # ^ fail on problems rated moderate or worse.
+      - name: Secrets in the whole history (gitleaks)
+      # ^ Step: look for leaked secrets (like passwords or keys) in every commit.
+        # ^ The line BELOW: commands:
+        run: |
+          curl -sSfL -o gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          # ^ download gitleaks version 8.30.0 (a fixed version, so results don't change by surprise),
+          tar xzf gl.tgz gitleaks
+          # ^ unpack it,
+          ./gitleaks git . --no-banner --redact
+          # ^ scan the whole git history. --redact hides any secret it finds in the log.
