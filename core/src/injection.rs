@@ -5,7 +5,7 @@
 //! (including number swaps, lookalike letters and extra words in between), not every possible one.
 //! A model-based check for new or reworded tricks is planned as a paid feature.
 
-use crate::{basic, clean_text, decoded, rearranged, squash, strip_invisible, unleet};
+use crate::{basic, clean_text, decoded, rearranged, reveal_tags, squash, strip_invisible, unleet};
 
 /// One pattern: groups of words that must appear in order. Each group lists words that can stand in that place.
 /// Up to `GAP` other words may sit between two groups ("ignore ALL OF THE previous instructions").
@@ -569,6 +569,10 @@ fn matches_anywhere(tokens: &[String], parts: &[&[&str]]) -> bool {
 /// The name of the first injection trick found in the text, or None.
 /// Also looks inside %-escapes, HTML codes, \u escapes, base64 and hex.
 pub fn find_injection(text: &str) -> Option<&'static str> {
+    // hidden tag letters ("ASCII smuggling") are read as the message they carry
+    if let Some(found) = reveal_tags(text).and_then(|t| find_plain(&strip_invisible(&t))) {
+        return Some(found);
+    }
     let text = strip_invisible(text);
     if let Some(found) = find_plain(&text) {
         return Some(found);

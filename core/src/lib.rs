@@ -11,7 +11,9 @@
 
 pub mod checks;
 pub mod decode;
-pub use decode::{decoded, is_invisible, readable_variants, rearranged, squeezed, strip_invisible};
+pub use decode::{
+    decoded, is_invisible, readable_variants, rearranged, reveal_tags, squeezed, strip_invisible,
+};
 pub mod format;
 pub use format::Format;
 pub mod injection;
@@ -1497,6 +1499,12 @@ impl Rules {
 
     /// Banned phrases and `protect: ... = block` data: what the AI must never say, in a reply or a tool argument.
     pub fn check_said(&self, text: &str) -> Option<&str> {
+        // hidden tag letters ("ASCII smuggling") are read as the message they carry
+        if let Some(t) = reveal_tags(text) {
+            if let Some(phrase) = self.check_phrases(&strip_invisible(&t)) {
+                return Some(phrase);
+            }
+        }
         let text: &str = &strip_invisible(text);
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
