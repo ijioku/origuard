@@ -1,0 +1,6 @@
+{
+  "extraKnownMarketplaces": {
+    "ori-kit": { "source": { "source": "github", "repo": "ijioku/ori-kit" } }
+  },
+  "enabledPlugins": { "dozen-skills@ori-kit": true }
+}
