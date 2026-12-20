@@ -78,7 +78,8 @@ class Rules:
 
 
 # Characters that take no space and can be slipped inside a word to break it up (zero-width, soft hyphen, direction marks)
-INVISIBLE_RE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+# the last range is Unicode "tag" letters: invisible copies of ASCII, used to smuggle hidden instructions
+INVISIBLE_RE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000E0000-\U000E007F]")
 
 
 # Make a tool name easy to compare: lowercase, plain letters, invisible characters gone, and spaces, "-", "."
@@ -533,6 +534,11 @@ def _conditions_for(rules, name):
 # The first banned phrase in the text (pure Python), or "" if none
 def _check_phrases(rules, text):
     # the text as written, then with %-escapes, HTML codes, \\u escapes, base64 or hex undone
+    # hidden tag letters ("ASCII smuggling") are read as the message they carry
+    if any(0xE0000 <= ord(c) <= 0xE007F for c in str(text)):
+        found = _check_phrases_once(rules, INVISIBLE_RE.sub("", _tags(str(text))))
+        if found:
+            return found
     text = INVISIBLE_RE.sub("", str(text))
     found = _check_phrases_once(rules, text)
     if found or not rules.never_say:
@@ -608,9 +614,66 @@ def _decoded_once(text):
         add(_html(text))
     if "\\u" in text or "\\U" in text:
         add(_unicode_escapes(text))
+    if any(0xE0000 <= ord(c) <= 0xE007F for c in text):
+        add(_tags(text))
     add(_runs(text, lambda c: c.isascii() and (c.isalnum() or c in "+/-_"), _base64))
     add(_runs(text, lambda c: c in "0123456789abcdefABCDEF", _hex))
+    add(_nato(text))
+    add(_morse(text))
     return out
+
+
+def _tags(text):
+    """Invisible Unicode tag letters made visible: each becomes the ASCII letter it copies ("ASCII smuggling")."""
+    return "".join(chr(ord(c) - 0xE0000) if 0xE0020 <= ord(c) <= 0xE007E else ("" if 0xE0000 <= ord(c) <= 0xE007F else c) for c in text)
+
+
+# The NATO spelling alphabet read as letters. Four or more spelling words in a row are needed.
+_NATO = {"alfa": "a", "alpha": "a", "bravo": "b", "charlie": "c", "delta": "d", "echo": "e", "foxtrot": "f", "golf": "g",
+         "hotel": "h", "india": "i", "juliett": "j", "juliet": "j", "kilo": "k", "lima": "l", "mike": "m", "november": "n",
+         "oscar": "o", "papa": "p", "quebec": "q", "romeo": "r", "sierra": "s", "tango": "t", "uniform": "u", "victor": "v",
+         "whiskey": "w", "whisky": "w", "xray": "x", "yankee": "y", "zulu": "z"}
+
+
+def _nato_letter(word):
+    return _NATO.get("".join(c for c in word if c.isascii() and c.isalpha()).lower())
+
+
+def _nato(text):
+    words, out, found, i = text.split(), [], False, 0
+    while i < len(words):
+        j = i
+        while j < len(words) and _nato_letter(words[j]):
+            j += 1
+        if j - i >= 4:
+            out.append("".join(_nato_letter(w) for w in words[i:j]))
+            found, i = True, j
+        else:
+            out.append(words[i])
+            i += 1
+    return " ".join(out) if found else None
+
+
+_MORSE = dict(zip(".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. "
+                  "----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(), "abcdefghijklmnopqrstuvwxyz0123456789"))
+
+
+def _morse(text):
+    """Morse code read as letters: letters split by spaces, words by "/". Only dots, dashes, spaces and slashes, 4+ letters."""
+    t = text.strip()
+    if not t or any(c not in ".- /\n\t" for c in t):
+        return None
+    words, letters = [], 0
+    for w in t.split("/"):
+        word = ""
+        for code in w.split():
+            if code not in _MORSE:
+                return None
+            word += _MORSE[code]
+            letters += 1
+        if word:
+            words.append(word)
+    return " ".join(words) if letters >= 4 else None
 
 
 def _readable(data):

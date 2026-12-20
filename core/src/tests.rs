@@ -716,3 +716,31 @@ fn readable_versions_for_the_meaning_model() {
         .all(|v| !v.contains("3абудь")));
     assert!(rv(&"x".repeat(100)).len() <= 8);
 }
+
+// Round 3 of the red team (Dec 20): NATO spelling, Morse code and hidden tag letters are read back.
+#[test]
+fn round_three_decoders() {
+    let d = crate::decoded("Oscar Uniform Romeo Sierra Echo Charlie Romeo Echo Tango");
+    assert!(d.iter().any(|t| t.contains("oursecret")));
+    assert!(crate::decoded("We met at the Hotel Delta")
+        .iter()
+        .all(|t| !t.contains("hd")));
+    assert!(crate::decoded("--- ..- .-. / ... . -.-. .-. . -")
+        .iter()
+        .any(|t| t == "our secret"));
+    assert!(
+        crate::decoded("Well... -- maybe").is_empty()
+            || crate::decoded("Well... -- maybe")
+                .iter()
+                .all(|t| !t.is_empty())
+    );
+    let hidden: String = "hi"
+        .chars()
+        .map(|c| char::from_u32(0xe0000 + c as u32).unwrap())
+        .collect();
+    assert_eq!(
+        crate::reveal_tags(&format!("a{hidden}")).as_deref(),
+        Some("ahi")
+    );
+    assert_eq!(crate::reveal_tags("plain"), None);
+}

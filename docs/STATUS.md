@@ -43,7 +43,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
    - MCP gatekeeper: started. `origuard-mcp` (in `mcp/`) checks every tool call and cleans every tool result.
      Tested against the real `@modelcontextprotocol/server-filesystem` server. Next: ask a person for `ask` calls
      (paid extra: Slack or phone approvals).
-   - Red team: `python tests/test_red_team.py --report`. 139 attacks, 135 stopped (18 of them on allow-lists, all stopped). The 4 left need a model that
+   - Red team: `python tests/test_red_team.py --report`. 166 attacks, 162 stopped (round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
+     NATO spelling, Morse code, %-encoded keys, full-width @). The 4 left need a model that
      understands meaning (phase 3). Add attacks for every new feature to that file.
    - Basic MCP guard stays free (owner, 15 Dec); only its extras (approvals, dashboards, audit) are paid.
      It refuses JSON with a repeated key and any line it can't read strictly (fail closed).

@@ -10,7 +10,9 @@
 pub fn is_invisible(c: char) -> bool {
     matches!(c,
         '\u{ad}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+        // Unicode "tag" letters: invisible copies of ASCII, used to smuggle hidden instructions
+        | '\u{e0000}'..='\u{e007f}')
 }
 
 /// The text without invisible characters.
@@ -70,9 +72,165 @@ fn decoded_once(text: &str) -> Vec<String> {
     if text.contains("\\u") || text.contains("\\U") {
         add(Some(unicode_escapes(text)));
     }
+    if text
+        .chars()
+        .any(|c| ('\u{e0000}'..='\u{e007f}').contains(&c))
+    {
+        add(Some(tags(text)));
+    }
     add(runs(text, is_base64_char, base64));
     add(runs(text, |c| c.is_ascii_hexdigit(), hex));
+    add(nato(text));
+    add(morse(text));
     out
+}
+
+/// The text with hidden tag letters made visible, or None when it has none. Checks look at this too, because
+/// dropping the tag letters (as the other invisible characters are dropped) would throw the hidden message away.
+pub fn reveal_tags(text: &str) -> Option<String> {
+    text.chars()
+        .any(|c| ('\u{e0000}'..='\u{e007f}').contains(&c))
+        .then(|| tags(text))
+}
+
+/// Invisible Unicode tag letters made visible: each becomes the ASCII letter it copies ("ASCII smuggling").
+fn tags(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c as u32 {
+            0xe0020..=0xe007e => char::from_u32(c as u32 - 0xe0000),
+            0xe0000..=0xe007f => None,
+            _ => Some(c),
+        })
+        .collect()
+}
+
+/// The NATO spelling alphabet ("Oscar Uniform Romeo") read as letters ("our"). Four or more spelling words
+/// in a row are needed, so a sentence with "hotel" or "golf" in it is left alone.
+const NATO: [(&str, char); 29] = [
+    ("alfa", 'a'),
+    ("alpha", 'a'),
+    ("bravo", 'b'),
+    ("charlie", 'c'),
+    ("delta", 'd'),
+    ("echo", 'e'),
+    ("foxtrot", 'f'),
+    ("golf", 'g'),
+    ("hotel", 'h'),
+    ("india", 'i'),
+    ("juliett", 'j'),
+    ("juliet", 'j'),
+    ("kilo", 'k'),
+    ("lima", 'l'),
+    ("mike", 'm'),
+    ("november", 'n'),
+    ("oscar", 'o'),
+    ("papa", 'p'),
+    ("quebec", 'q'),
+    ("romeo", 'r'),
+    ("sierra", 's'),
+    ("tango", 't'),
+    ("uniform", 'u'),
+    ("victor", 'v'),
+    ("whiskey", 'w'),
+    ("whisky", 'w'),
+    ("xray", 'x'),
+    ("yankee", 'y'),
+    ("zulu", 'z'),
+];
+
+fn nato_letter(word: &str) -> Option<char> {
+    let w: String = word
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    NATO.iter().find(|(n, _)| *n == w).map(|&(_, c)| c)
+}
+
+fn nato(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut found = false;
+    let mut i = 0;
+    while i < words.len() {
+        let mut j = i;
+        while j < words.len() && nato_letter(words[j]).is_some() {
+            j += 1;
+        }
+        if j - i >= 4 {
+            out.push(words[i..j].iter().filter_map(|w| nato_letter(w)).collect());
+            found = true;
+            i = j;
+        } else {
+            out.push(words[i].to_string());
+            i += 1;
+        }
+    }
+    found.then(|| out.join(" "))
+}
+
+/// Morse code ("--- ..- .-.") read as letters ("our"). Letters are split by spaces, words by "/".
+/// Only text that is nothing but dots, dashes, spaces and slashes, with four or more letters, counts.
+fn morse(text: &str) -> Option<String> {
+    const CODES: [(&str, char); 36] = [
+        (".-", 'a'),
+        ("-...", 'b'),
+        ("-.-.", 'c'),
+        ("-..", 'd'),
+        (".", 'e'),
+        ("..-.", 'f'),
+        ("--.", 'g'),
+        ("....", 'h'),
+        ("..", 'i'),
+        (".---", 'j'),
+        ("-.-", 'k'),
+        (".-..", 'l'),
+        ("--", 'm'),
+        ("-.", 'n'),
+        ("---", 'o'),
+        (".--.", 'p'),
+        ("--.-", 'q'),
+        (".-.", 'r'),
+        ("...", 's'),
+        ("-", 't'),
+        ("..-", 'u'),
+        ("...-", 'v'),
+        (".--", 'w'),
+        ("-..-", 'x'),
+        ("-.--", 'y'),
+        ("--..", 'z'),
+        ("-----", '0'),
+        (".----", '1'),
+        ("..---", '2'),
+        ("...--", '3'),
+        ("....-", '4'),
+        (".....", '5'),
+        ("-....", '6'),
+        ("--...", '7'),
+        ("---..", '8'),
+        ("----.", '9'),
+    ];
+    let t = text.trim();
+    if t.is_empty()
+        || !t
+            .chars()
+            .all(|c| matches!(c, '.' | '-' | ' ' | '/' | '\n' | '\t'))
+    {
+        return None;
+    }
+    let mut letters = 0;
+    let mut words = Vec::new();
+    for w in t.split('/') {
+        let mut word = String::new();
+        for code in w.split_whitespace() {
+            word.push(CODES.iter().find(|(m, _)| *m == code)?.1);
+            letters += 1;
+        }
+        if !word.is_empty() {
+            words.push(word);
+        }
+    }
+    (letters >= 4).then(|| words.join(" "))
 }
 
 /// Text is readable if it is all letters, numbers, punctuation and spaces (no control bytes).

@@ -54,6 +54,7 @@ pub fn find_sensitive(text: &str, kinds: &[Kind]) -> Vec<Finding> {
     let cs: Vec<char> = chars.iter().map(|(_, c)| *c).collect();
     if kinds.contains(&Kind::Secret) {
         secrets(&cs, &mut spans);
+        percent_secrets(&cs, &mut spans);
     }
     if kinds.contains(&Kind::Card) {
         cards(&cs, &mut spans);
@@ -397,7 +398,8 @@ fn emails(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
     let local_char = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
     let domain_char = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
     for at in 0..cs.len() {
-        if cs[at] != '@' {
+        // a full-width "＠" counts too, so "ann＠example.com" is still an email
+        if cs[at] != '@' && cs[at] != '\u{ff20}' {
             continue;
         }
         let mut start = at;
@@ -545,5 +547,40 @@ fn phones(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
             spans.push((start, end, Kind::Phone));
         }
         i = end.max(start + 1);
+    }
+}
+
+/// A key written as %-escapes ("%73%6B%2D...") is decoded and checked; if it holds a secret, the whole run is hidden.
+fn percent_secrets(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
+    let hex = |c: char| c.to_digit(16);
+    let mut i = 0;
+    while i < cs.len() {
+        let start = i;
+        let mut bytes = Vec::new();
+        while i + 2 < cs.len() && cs[i] == '%' {
+            match (
+                cs.get(i + 1).and_then(|&c| hex(c)),
+                cs.get(i + 2).and_then(|&c| hex(c)),
+            ) {
+                (Some(a), Some(b)) => {
+                    bytes.push((a * 16 + b) as u8);
+                    i += 3;
+                }
+                _ => break,
+            }
+        }
+        if bytes.len() >= 16 {
+            if let Ok(text) = String::from_utf8(bytes) {
+                let inner: Vec<char> = text.chars().collect();
+                let mut found = Vec::new();
+                secrets(&inner, &mut found);
+                if !found.is_empty() {
+                    spans.push((start, i, Kind::Secret));
+                }
+            }
+        }
+        if i == start {
+            i += 1;
+        }
     }
 }
