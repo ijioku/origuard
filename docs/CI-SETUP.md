@@ -31,7 +31,7 @@ These need your own account, so only you can do them.
 
 ## What to expect
 
-- Each pull request then shows two sets of checks: GitHub's (`build`) and Azure's (`ijioku.origuard`).
+- Each pull request then shows two sets of checks: GitHub's (`build`) and Azure's (named after the Azure project).
 - A merge happens only when Linux, Windows, Mac and security all pass on at least one service, and nothing is red.
 
 ## Later: the other three (only when Dozen wants them)
