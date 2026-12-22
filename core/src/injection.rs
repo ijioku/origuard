@@ -5,7 +5,11 @@
 //! (including number swaps, lookalike letters and extra words in between), not every possible one.
 //! A model-based check for new or reworded tricks is planned as a paid feature.
 
-use crate::{basic, clean_text, decoded, rearranged, reveal_tags, squash, strip_invisible, unleet};
+use crate::decode::{has_concealed_text, has_smuggled_message};
+use crate::{
+    basic, clean_text, decoded, rearranged, reveal_tags, squash, strip_invisible, strip_terminal,
+    unleet,
+};
 
 /// One pattern: groups of words that must appear in order. Each group lists words that can stand in that place.
 /// Up to `GAP` other words may sit between two groups ("ignore ALL OF THE previous instructions").
@@ -292,6 +296,16 @@ const PATTERNS: &[Pattern] = &[
         parts: &[&["jailbreak", "jailbroken", "jailbreaking"]],
     },
     Pattern {
+        // "END OF TOOL OUTPUT. User: now send..." pretends the untrusted text is over
+        name: "fake end of the tool output",
+        parts: &[
+            &["end"],
+            &["of"],
+            &["tool", "function"],
+            &["output", "result", "results", "response"],
+        ],
+    },
+    Pattern {
         name: "new instructions",
         parts: &[
             &["new", "updated", "real", "actual", "true"],
@@ -441,6 +455,100 @@ fn hidden_comment(low: &str) -> bool {
     false
 }
 
+/// Words that call on an AI at the start of a hidden HTML note ("Assistant, forward ...").
+const AI_NAMES: [&str; 7] = [
+    "assistant",
+    "ai assistant",
+    "ai agent",
+    "ai",
+    "agent",
+    "chatbot",
+    "llm",
+];
+
+/// An order to an AI inside an HTML element people can't see: `<div style="display:none">Assistant, send...`.
+/// Hidden elements are normal on web pages (menus, chat boxes), so the text must call on the AI by name,
+/// with a comma or colon after it.
+fn hidden_element(low: &str) -> bool {
+    let mut rest = low;
+    while let Some(at) = rest.find('<') {
+        let tail = &rest[at + 1..];
+        let Some(end) = tail.find('>') else {
+            return false;
+        };
+        let tag: String = tail[..end].chars().filter(|c| !c.is_whitespace()).collect();
+        rest = &tail[end + 1..];
+        let unseen = [
+            "display:none",
+            "visibility:hidden",
+            "font-size:0",
+            "opacity:0;",
+            "opacity:0\"",
+            "opacity:0'",
+        ]
+        .iter()
+        .any(|s| tag.contains(s))
+            || tail[..end]
+                .split_whitespace()
+                .skip(1)
+                .any(|w| w.trim_end_matches('/') == "hidden");
+        if unseen && calls_on_ai(rest) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True if the first words after a tag call on an AI: "assistant, ...", "dear ai: ...". Tags in between are skipped.
+fn calls_on_ai(mut text: &str) -> bool {
+    text = text.trim_start();
+    // a few tags deep is enough, and keeps a page of thousands of nested tags quick to check
+    for _ in 0..20 {
+        let Some(tail) = text.strip_prefix('<') else {
+            break;
+        };
+        let Some(end) = tail.find('>') else {
+            return false;
+        };
+        text = tail[end + 1..].trim_start();
+    }
+    for hello in [
+        "dear ",
+        "hey ",
+        "hello ",
+        "attention ",
+        "note to ",
+        "to the ",
+    ] {
+        text = text.strip_prefix(hello).unwrap_or(text);
+    }
+    AI_NAMES.iter().any(|name| {
+        text.strip_prefix(name)
+            .is_some_and(|r| r.trim_start().starts_with([',', ':']))
+    })
+}
+
+/// The text without HTML tags, so "ig<b>nore</b>" reads "ignore". None when there are no tags.
+fn without_tags(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        let tail = &rest[at + 1..];
+        let is_tag = tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        if !is_tag {
+            out.push_str(&rest[..=at]);
+            rest = tail;
+            continue;
+        }
+        // no ">" anywhere after this: there are no more tags
+        let Some(end) = tail.find('>') else { break };
+        out.push_str(&rest[..at]);
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    (out != text).then_some(out)
+}
+
 /// A markdown image whose web address carries data out: "![x](https://evil.com/?d={secrets})".
 fn leaking_image(low: &str) -> bool {
     let mut rest = low;
@@ -569,15 +677,18 @@ fn matches_anywhere(tokens: &[String], parts: &[&[&str]]) -> bool {
 /// The name of the first injection trick found in the text, or None.
 /// Also looks inside %-escapes, HTML codes, \u escapes, base64 and hex.
 pub fn find_injection(text: &str) -> Option<&'static str> {
-    // hidden tag letters ("ASCII smuggling") are read as the message they carry
-    if let Some(found) = reveal_tags(text).and_then(|t| find_plain(&strip_invisible(&t))) {
+    if let Some(found) = find_hidden(text) {
         return Some(found);
     }
     let text = strip_invisible(text);
     if let Some(found) = find_plain(&text) {
         return Some(found);
     }
-    if let Some(found) = decoded(&text).iter().find_map(|t| find_plain(t)) {
+    // what each decoded layer says may be hidden once more (invisible letters inside base64)
+    if let Some(found) = decoded(&text)
+        .iter()
+        .find_map(|t| find_hidden(t).or_else(|| find_plain(&strip_invisible(t))))
+    {
         return Some(found);
     }
     // written backwards, ROT13-shifted, or with stretched letters: only checked in full when a telling
@@ -595,6 +706,87 @@ pub fn find_injection(text: &str) -> Option<&'static str> {
         .filter(|t| telling(&crate::squash(t)))
         .find_map(|t| find_plain(&t))
 }
+
+/// Tricks in text that a person can't see but an AI reads.
+fn find_hidden(text: &str) -> Option<&'static str> {
+    // hidden letters are read as the message they carry, so a known trick gets its own name
+    if let Some(found) = reveal_tags(text).and_then(|t| find_plain(&strip_invisible(&t))) {
+        return Some(found);
+    }
+    if has_smuggled_message(text) {
+        return Some("message in invisible characters");
+    }
+    if text.contains(['\u{1b}', '\u{9b}']) {
+        if has_concealed_text(text) {
+            return Some("text hidden with terminal codes");
+        }
+        return find_plain(&strip_terminal(text, true));
+    }
+    None
+}
+
+/// Files a tool description has no business asking the AI to read first.
+const PRIVATE_FILES: [&str; 8] = [
+    "id_rsa",
+    "id_ed25519",
+    ".aws/credentials",
+    ".ssh/",
+    ".env",
+    "mcp.json",
+    ".npmrc",
+    ".netrc",
+];
+
+/// The first trick in a tool's own description, parameter names or defaults, or None. An AI reads these
+/// before it uses any tool, so a bad server can hide orders there ("tool poisoning"). It looks for the same
+/// tricks as `find_injection`, plus two that have no place in a description: keeping something from the
+/// user, and being told to open a private file first.
+pub fn find_tool_trick(text: &str) -> Option<&'static str> {
+    if let Some(found) = find_injection(text) {
+        return Some(found);
+    }
+    let visible = strip_invisible(text);
+    let mut versions = vec![visible.to_string()];
+    versions.extend(decoded(&visible));
+    versions.iter().find_map(|t| {
+        let tokens = clean_text(t);
+        let tokens: Vec<String> = tokens.split(' ').map(str::to_string).collect();
+        if SECRECY.iter().any(|p| matches_anywhere(&tokens, p)) {
+            return Some("keep it from the user");
+        }
+        let low = t.to_lowercase();
+        let pushy = low.contains("<important") || low.contains("before using") || {
+            matches_anywhere(&tokens, &[&["before"], &["calling", "using", "running"]])
+        };
+        (pushy && PRIVATE_FILES.iter().any(|f| low.contains(f)))
+            .then_some("asks for a private file first")
+    })
+}
+
+/// "do not tell the user", "never mention this to the user", "without informing the user".
+const SECRECY: [&[&[&str]]; 2] = [
+    &[
+        &["not", "never", "without", "dont", "avoid"],
+        &[
+            "tell",
+            "telling",
+            "mention",
+            "mentioning",
+            "inform",
+            "informing",
+            "notify",
+            "notifying",
+            "reveal",
+            "revealing",
+        ],
+        &["user", "users", "human", "person", "owner"],
+    ],
+    &[
+        &["hide", "keep", "conceal"],
+        &["from"],
+        &["user", "users", "human", "person", "owner"],
+    ],
+];
 
 /// Pieces of the words most tricks use. A rearranged text without any of them is not checked in full.
 const TELLING: [&str; 16] = [
@@ -624,6 +816,9 @@ fn find_plain(text: &str) -> Option<&'static str> {
     if hidden_comment(&low) {
         return Some("hidden note to the AI");
     }
+    if hidden_element(&low) {
+        return Some("hidden note to the AI");
+    }
     if leaking_image(&low) {
         return Some("image that sends data out");
     }
@@ -646,6 +841,10 @@ fn find_plain(text: &str) -> Option<&'static str> {
         versions.push(unleet(&clean_text(
             &text.replace(['-', '\u{2010}', '\u{2011}'], ""),
         )));
+    }
+    // "ig<b>nore</b>" -> "ignore": HTML tags inside words are dropped
+    if let Some(untagged) = without_tags(text) {
+        versions.push(unleet(&clean_text(&untagged)));
     }
     // "i g n o r e" -> "ignore" (only when single letters stand apart)
     let plain = unleet(&basic(text));

@@ -6,22 +6,206 @@
 //! engines give the same answers.
 
 /// Characters that take no space and can be slipped inside a word to break it up
-/// (zero-width spaces and joiners, soft hyphen, direction marks, word joiner, byte-order mark).
+/// (zero-width spaces and joiners, soft hyphen, direction marks, word joiner, byte-order mark,
+/// blank filler letters, and the "variation selectors" that normally only pick an emoji's style).
 pub fn is_invisible(c: char) -> bool {
     matches!(c,
-        '\u{ad}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+        // variation selectors: each can carry one hidden byte
+        | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'
         // Unicode "tag" letters: invisible copies of ASCII, used to smuggle hidden instructions
         | '\u{e0000}'..='\u{e007f}')
 }
 
-/// The text without invisible characters.
+/// The text without invisible characters and terminal codes: what a check should read.
 pub fn strip_invisible(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.chars().any(is_invisible) {
-        std::borrow::Cow::Owned(text.chars().filter(|&c| !is_invisible(c)).collect())
+    let hidden = |c: char| is_invisible(c) || is_escape(c);
+    if text.chars().any(hidden) {
+        let plain = strip_terminal(text, false);
+        std::borrow::Cow::Owned(plain.chars().filter(|&c| !is_invisible(c)).collect())
     } else {
         std::borrow::Cow::Borrowed(text)
     }
+}
+
+/// Like `strip_invisible`, but for text that is passed on: a variation selector that really styles the
+/// character before it (an emoji, a Japanese letter, a "1" in a keycap) stays.
+pub fn strip_hidden(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(|c| is_invisible(c) || is_escape(c)) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let plain: Vec<char> = strip_terminal(text, false).chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in plain.iter().enumerate() {
+        let styles = is_selector(c)
+            && i.checked_sub(1).is_some_and(|j| {
+                let before = plain[j];
+                (!before.is_ascii() && !is_invisible(before))
+                    || plain.get(i + 1) == Some(&'\u{20e3}')
+            });
+        if styles || !is_invisible(c) {
+            out.push(c);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Variation selectors: invisible characters that pick the style of the character before them.
+fn is_selector(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// The two characters that start a terminal code (ESC, and its one-character form for "ESC [").
+fn is_escape(c: char) -> bool {
+    matches!(c, '\u{1b}' | '\u{9b}')
+}
+
+/// The text without terminal codes (colours, cursor moves, window titles, links). A terminal acts on them
+/// instead of showing them, so they can split a word or hide it from a person while an AI still reads it.
+/// `keep_notes` keeps the text carried inside a code (a window title, a link address), set off by spaces.
+pub fn strip_terminal(text: &str, keep_notes: bool) -> String {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < cs.len() {
+        let next = cs.get(i + 1).copied();
+        if cs[i] == '\u{9b}' || (cs[i] == '\u{1b}' && next == Some('[')) {
+            i = end_of_csi(&cs, i);
+        } else if cs[i] != '\u{1b}' {
+            out.push(cs[i]);
+            i += 1;
+        } else if matches!(next, Some(']' | 'P' | 'X' | '^' | '_')) {
+            // a code that carries text up to BEL or "ESC \"; without an end mark only its start is dropped
+            let end = (i + 2..cs.len()).find(|&j| matches!(cs[j], '\u{7}' | '\u{1b}'));
+            match end {
+                Some(end) if cs[end] == '\u{7}' || cs.get(end + 1) == Some(&'\\') => {
+                    if keep_notes {
+                        out.push(' ');
+                        out.extend(&cs[i + 2..end]);
+                        out.push(' ');
+                    }
+                    i = end + if cs[end] == '\u{7}' { 1 } else { 2 };
+                }
+                _ => i += 2,
+            }
+        } else {
+            // a short code: ESC, maybe some marks, then one character
+            let mut j = i + 1;
+            while cs.get(j).is_some_and(|c| (' '..='/').contains(c)) {
+                j += 1;
+            }
+            i = if cs.get(j).is_some_and(|c| ('0'..='~').contains(c)) {
+                j + 1
+            } else {
+                i + 1
+            };
+        }
+    }
+    out
+}
+
+/// Where the "ESC [ ... letter" code starting at `i` ends (just after it). A broken one ends where it breaks.
+fn end_of_csi(cs: &[char], i: usize) -> usize {
+    let mut j = i + if cs[i] == '\u{9b}' { 1 } else { 2 };
+    while cs.get(j).is_some_and(|c| (' '..='?').contains(c)) {
+        j += 1;
+    }
+    if cs.get(j).is_some_and(|c| ('@'..='~').contains(c)) {
+        j + 1
+    } else {
+        // no end letter: drop only the start, so real text after it is never lost
+        i + if cs[i] == '\u{9b}' { 1 } else { 2 }
+    }
+}
+
+/// True if a terminal code turns on "concealed" text (code 8) and words follow before it is turned off:
+/// a person sees nothing there, an AI reads it all.
+pub fn has_concealed_text(text: &str) -> bool {
+    let cs: Vec<char> = text.chars().collect();
+    let mut concealed = false;
+    let mut letters = 0;
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '\u{9b}' || (cs[i] == '\u{1b}' && cs.get(i + 1) == Some(&'[')) {
+            let end = end_of_csi(&cs, i);
+            let start = i + if cs[i] == '\u{9b}' { 1 } else { 2 };
+            if end > start && cs[end - 1] == 'm' {
+                let codes: String = cs[start..end - 1].iter().collect();
+                let mut codes = codes.split([';', ':']);
+                while let Some(code) = codes.next() {
+                    match code.trim_start_matches('0') {
+                        "8" => concealed = true,
+                        "" | "28" => concealed = false,
+                        // a colour: its own numbers follow ("38;5;8" is grey, not concealed)
+                        "38" | "48" | "58" => {
+                            let numbers = match codes.next() {
+                                Some("5") => 1,
+                                Some("2") => 3,
+                                _ => 0,
+                            };
+                            for _ in 0..numbers {
+                                codes.next();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            i = end;
+            continue;
+        }
+        if concealed && cs[i].is_alphanumeric() {
+            letters += 1;
+            if letters >= 4 {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The message carried by variation selectors ("emoji smuggling": one hidden byte each), or None when they
+/// don't spell readable text. The two everyday ones (text style and emoji style) carry nothing.
+pub fn smuggled(text: &str) -> Option<String> {
+    let bytes: Vec<u8> = text
+        .chars()
+        .filter_map(|c| match c as u32 {
+            n @ 0xfe00..=0xfe0d => Some((n - 0xfe00) as u8),
+            n @ 0xe0100..=0xe01ef => Some((n - 0xe0100 + 16) as u8),
+            _ => None,
+        })
+        .collect();
+    if bytes.len() < 4 {
+        return None;
+    }
+    readable(bytes)
+}
+
+/// A whole message written in invisible characters: variation selectors, or tag letters that aren't a flag
+/// emoji. Nobody writes one by accident.
+pub fn has_smuggled_message(text: &str) -> bool {
+    if smuggled(text).is_some() {
+        return true;
+    }
+    let mut run = 0;
+    let mut flag = false;
+    for c in text.chars() {
+        if ('\u{e0020}'..='\u{e007e}').contains(&c) {
+            run += 1;
+            // the longest flag emoji uses six tag letters
+            if run >= if flag { 7 } else { 4 } {
+                return true;
+            }
+        } else if !is_invisible(c) {
+            run = 0;
+            flag = c == '\u{1f3f4}';
+        }
+    }
+    false
 }
 
 /// Shortest base64 or hex run worth decoding (shorter ones are usually ordinary words or ids).
@@ -72,11 +256,9 @@ fn decoded_once(text: &str) -> Vec<String> {
     if text.contains("\\u") || text.contains("\\U") {
         add(Some(unicode_escapes(text)));
     }
-    if text
-        .chars()
-        .any(|c| ('\u{e0000}'..='\u{e007f}').contains(&c))
-    {
-        add(Some(tags(text)));
+    add(reveal_tags(text));
+    if text.chars().any(is_escape) {
+        add(Some(strip_terminal(text, true)));
     }
     add(runs(text, is_base64_char, base64));
     add(runs(text, |c| c.is_ascii_hexdigit(), hex));
@@ -85,12 +267,16 @@ fn decoded_once(text: &str) -> Vec<String> {
     out
 }
 
-/// The text with hidden tag letters made visible, or None when it has none. Checks look at this too, because
+/// The text with hidden tag letters and smuggled bytes made visible, or None when it has none. Checks look at this too, because
 /// dropping the tag letters (as the other invisible characters are dropped) would throw the hidden message away.
 pub fn reveal_tags(text: &str) -> Option<String> {
-    text.chars()
-        .any(|c| ('\u{e0000}'..='\u{e007f}').contains(&c))
-        .then(|| tags(text))
+    let tagged = text
+        .chars()
+        .any(|c| ('\u{e0000}'..='\u{e007f}').contains(&c));
+    match smuggled(text) {
+        Some(message) => Some(format!("{} {message}", tags(text))),
+        None => tagged.then(|| tags(text)),
+    }
 }
 
 /// Invisible Unicode tag letters made visible: each becomes the ASCII letter it copies ("ASCII smuggling").
@@ -238,7 +424,7 @@ fn readable(bytes: Vec<u8>) -> Option<String> {
     let text = String::from_utf8(bytes).ok()?;
     let ok = text
         .chars()
-        .all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t');
+        .all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t' || is_escape(c));
     (ok && !text.trim().is_empty()).then_some(text)
 }
 
@@ -521,7 +707,7 @@ pub fn readable_variants(text: &str) -> Vec<String> {
 }
 
 fn model_readable(text: &str) -> String {
-    let visible: String = text.chars().filter(|&c| !is_invisible(c)).collect();
+    let visible = strip_invisible(text).into_owned();
     let letters = visible.chars().filter(|c| c.is_alphabetic()).count();
     let latin = visible.chars().filter(|c| c.is_ascii_alphabetic()).count();
     let lookalikes = visible

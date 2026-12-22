@@ -12,7 +12,8 @@
 pub mod checks;
 pub mod decode;
 pub use decode::{
-    decoded, is_invisible, readable_variants, rearranged, reveal_tags, squeezed, strip_invisible,
+    decoded, is_invisible, readable_variants, rearranged, reveal_tags, squeezed, strip_hidden,
+    strip_invisible, strip_terminal,
 };
 pub mod format;
 pub use format::Format;
@@ -23,7 +24,7 @@ pub use json_keys::json_has_duplicate_keys;
 pub mod limits;
 pub use limits::{Engine, Limit};
 pub mod sensitive;
-pub use injection::find_injection;
+pub use injection::{find_injection, find_tool_trick};
 pub use sensitive::{find_sensitive, Finding, Kind};
 
 /// What happens when the AI wants to use a tool, from weakest to strictest.
@@ -1505,6 +1506,12 @@ impl Rules {
                 return Some(phrase);
             }
         }
+        // text carried inside a terminal code (a window title, a link address)
+        if text.contains('\u{1b}') {
+            if let Some(phrase) = self.check_phrases(&strip_terminal(text, true)) {
+                return Some(phrase);
+            }
+        }
         let text: &str = &strip_invisible(text);
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
@@ -1535,10 +1542,10 @@ impl Rules {
     }
 
     /// Hide every `protect:` data kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
-    /// Invisible characters are removed first, so they can't break a key or an address in two.
+    /// Invisible characters and terminal codes are removed first, so they can't break a key or an address in two.
     pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
-        let (out, found) = sensitive::redact(&strip_invisible(text), &kinds);
+        let (out, found) = sensitive::redact(&strip_hidden(text), &kinds);
         (out, found.into_iter().map(Kind::as_str).collect())
     }
 
@@ -1547,6 +1554,16 @@ impl Rules {
     pub fn check_input(&self, text: &str) -> Option<&'static str> {
         if self.check_injection {
             find_injection(text)
+        } else {
+            None
+        }
+    }
+
+    /// Check one piece of a tool's description (its text, a parameter's name...) for tricks aimed at the AI.
+    /// Returns the trick's name, or None. Does nothing without `protect: injection`.
+    pub fn check_tool_text(&self, text: &str) -> Option<&'static str> {
+        if self.check_injection {
+            find_tool_trick(text)
         } else {
             None
         }

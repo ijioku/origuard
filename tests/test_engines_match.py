@@ -36,11 +36,13 @@ RULE_TEXTS = [
 # Hand-written tricky texts
 TEXTS = ["you are usel\u0435ss", "\uff59\uff4f\uff55 \uff41\uff52\uff45 useless", "\u043ail\u043b", "ΥΟU ARE USELESS", "5000", "5,001", "1e9", " 4999.5 ", "inf", "nan", "-1", "1_000", "abc", ".env", "prod.env", "my SECRET key",
          "general", "GENERAL", "public", "b", "", "2500", "-inf", "True", "None", "You're useless", "u r useless", "you are us3l3ss", "YOU ARE use less", "you are u.s.e.l.e.s.s",
+         "you are use\x1b[0mless", "use\x9b1mless you are us\ufe0feless", "\x1b]0;you are useless\x07ok", "\x1b]you are useless", "\x1b(Byou are\x1b[8", "a\u3164b\u034fc",
+         "hi" + "".join(chr(0xE0100 + ord(c) - 16) for c in "you are useless"), "eW91IGFyZSB1c2UbWzBtbGVzcw==",
          "I didnt eat", "skipped food!!", "k1ll", "k i l l", "kiiill", "great skill", "killers stealers", "hurting dozens", "k!ll r@pe $teal",
          "H.U.R.T dozen", "ann@me.com", "x@evil.com?@me.com", "a@me.com, b@evil.com", "/srv/a/../b", "/srv/%2e%2e/x", "https://a.me.com/x?y", "https://evil.com/.me.com/", "x.pem", "/srv/a b/c", "Shut UP", "sh ut up", "’re fine", "café İstanbul K", "", "   "]
 
 # Characters used to make random texts: letters, numbers, tricks, quotes, unicode and line breaks
-POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
+POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("\x1b\x1b[]m;\\\x07\x9b\ufe0f\ufe01\U000E0165\u3164") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
 WORDS = ["kill", "hurt dozen", "steal", "you are useless", "k i", ""]
 
 
