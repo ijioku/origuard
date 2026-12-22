@@ -49,7 +49,8 @@ phone numbers of 10 to 15 digits), not every possible one. `protect:` needs the 
 A banned phrase (or a `protect: ... = block` kind) inside a tool's arguments blocks the call, so the AI can't say it through `send_email` instead.
 `protect: injection` makes `guard.check_input(text)` look for known prompt-injection tricks in text the AI is about to read:
 a user's message, or a tool result such as a web page or email. It catches common wordings, including number swaps and extra words,
-not every possible one.
+not every possible one. It also reads text a person can't see but an AI can: messages in invisible characters, words split
+or hidden by terminal colour codes, and orders to the AI in hidden HTML.
 A rate limit counts each time the tool runs (with a pattern, all matching tools count together). Once the count in the window
 reaches the number, the next call gets the limit's policy (`ask` or `block`). The gatekeeper counts each `/check` it doesn't block.
 Rate limits need the Rust engine.
@@ -187,6 +188,13 @@ In the app's MCP settings, put `origuard-mcp` in front of the server's usual com
 - A call the rules say to `ask` about is stopped for now, because this connection can't reach a person yet.
 - Tool results are cleaned before the AI sees them: `protect:` data is hidden, and a result with a banned phrase
   or a prompt-injection trick is held back.
+- With `protect: injection`, the server's tool list is checked too, because the AI reads every description before it
+  uses a tool. A tool with a trick in its description, name or inputs is taken off the list and can't be called.
+  So is a tool that changes after it was first seen. The server's advice to the AI, its prompts, files and error
+  messages are checked the same way.
+- Add `"--lock", "tools.json"` right after `"rules.zen"` to remember the tools between runs. The first run saves them.
+  Later, a new or changed tool is held back until you look at it and delete that file. Keep the file somewhere the
+  server can't write to.
 - The server receives the message exactly as OriGuard checked it, so tricks like a repeated `"method"` key can't
   show the guard one thing and the server another.
 - Requests the server sends to the app's AI ("sampling", "elicitation") are checked too: secrets are hidden,

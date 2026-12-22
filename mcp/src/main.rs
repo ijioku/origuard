@@ -2,17 +2,19 @@
 //! Example, in an AI app's MCP settings:
 //!   "command": "origuard-mcp",
 //!   "args": ["rules.zen", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/my/folder"]
+//! Add `--lock tools.json` before the `--` to remember the server's tools between runs: the first run saves
+//! them, and later a tool that is new or different is held back until a person deletes that file.
 //! The app then talks to the server through OriGuard, which checks every tool call.
 
 use origuard_core as core;
-use origuard_mcp::{read_line_capped, Guard, MAX_LINE};
+use origuard_mcp::{read_line_capped, Guard, ToolBook, MAX_LINE};
 use std::io::{BufReader, Write};
 use std::process::{exit, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 fn usage() -> ! {
-    eprintln!("usage: origuard-mcp <rules.zen> -- <server command> [server arguments...]");
+    eprintln!("usage: origuard-mcp <rules.zen> [--lock <tools.json>] -- <server command> [server arguments...]");
     exit(2);
 }
 
@@ -21,9 +23,14 @@ fn main() {
     let Some(split) = args.iter().position(|a| a == "--") else {
         usage()
     };
-    if split != 1 || split + 1 >= args.len() {
+    if split + 1 >= args.len() {
         usage();
     }
+    let lock = match &args[..split] {
+        [_] => None,
+        [_, flag, file] if flag == "--lock" => Some(std::path::Path::new(file)),
+        _ => usage(),
+    };
     let path = &args[0];
     let server = &args[split + 1..];
 
@@ -40,7 +47,16 @@ fn main() {
         eprintln!("[ORIGUARD] {}", core::MEANING_NEEDS_CHECKER);
         exit(1);
     }
-    let guard = Arc::new(Guard::new(rules));
+    let guard = Arc::new(match lock {
+        None => Guard::new(rules),
+        Some(file) => {
+            let book = ToolBook::with_file(file).unwrap_or_else(|e| {
+                eprintln!("[ORIGUARD] {e}. Fix it, or delete it to accept the tools again.");
+                exit(1);
+            });
+            Guard::with_book(rules, book)
+        }
+    });
 
     // start the real MCP server; its error messages go straight to ours
     let mut child = Command::new(&server[0])

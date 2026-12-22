@@ -5,7 +5,9 @@
 //!   - checks every tool call ("tools/call") against the Orizen rules before the server sees it;
 //!     a blocked call never reaches the server, and the AI gets a plain reason back instead;
 //!   - cleans every tool result before the AI sees it: hides secrets and personal data
-//!     (`protect:`), and holds back results with banned phrases or prompt-injection tricks.
+//!     (`protect:`), and holds back results with banned phrases or prompt-injection tricks;
+//!   - checks the server's tool list (names, descriptions, inputs) the same way, because the AI reads
+//!     it before it does anything; a tool with a trick in it, or one that changes, is held back (tools.rs).
 //!
 //! Safety choices (fail closed):
 //!   - what the server receives is the message exactly as checked (re-written from the parsed
@@ -19,6 +21,9 @@ use origuard_core as core;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
+
+mod tools;
+pub use tools::ToolBook;
 
 /// What to do with one line from the AI app.
 #[derive(Debug, PartialEq)]
@@ -92,6 +97,8 @@ pub struct Guard {
     pub engine: core::Engine,
     /// id of each allowed tool call -> how many answers are still due for it
     waiting: Mutex<HashMap<String, u32>>,
+    /// what each tool looked like when it was first seen, and the tools held back
+    book: Mutex<ToolBook>,
 }
 
 /// A tool result that tells the AI why OriGuard stepped in.
@@ -124,7 +131,14 @@ fn as_text(value: &Value) -> String {
 
 impl Guard {
     pub fn new(rules: core::Rules) -> Guard {
+        let watch = rules.check_injection;
+        Guard::with_book(rules, ToolBook::new(watch))
+    }
+
+    /// A guard that compares the server's tools with a saved tool file (`--lock`).
+    pub fn with_book(rules: core::Rules, book: ToolBook) -> Guard {
         Guard {
+            book: Mutex::new(book),
             engine: core::Engine::new(rules),
             waiting: Mutex::new(HashMap::new()),
         }
@@ -214,6 +228,16 @@ impl Guard {
             }
         };
         let name = core::clean_name(&tool);
+        // a tool held back from the list can't be called either (the app may remember its name)
+        let held = match self.book.lock() {
+            Ok(book) => book.why_held(&tool),
+            Err(_) => Some("OriGuard's tool record is broken".to_string()),
+        };
+        if let Some(why) = held {
+            eprintln!("[ORIGUARD] blocked {name}: {why}");
+            let why = format!("OriGuard blocked this call: '{name}' is held back ({why}).");
+            return (None, Some(stopped_result(&id, &why)));
+        }
         // decided and counted in one step, so calls arriving together can't all slip under a rate limit
         match self
             .engine
@@ -299,10 +323,11 @@ impl Guard {
         let mut problem: Option<String> = None;
         if let Some(params) = message.get_mut("params") {
             clean_strings(params, &mut |text: &mut String| {
+                let trick = rules.check_input(text);
                 let (hidden, _) = rules.redact(text);
                 *text = hidden;
                 if problem.is_none() {
-                    if let Some(trick) = rules.check_input(text) {
+                    if let Some(trick) = trick {
                         problem =
                             Some(format!("it looked like a prompt-injection trick ({trick})"));
                     } else if let Some(found) = rules.check_said(text) {
@@ -326,9 +351,21 @@ impl Guard {
 
     /// Clean one answer to a tool call: hide protected data, hold back banned or tricky text.
     fn clean_message(&self, mut message: Value) -> Value {
-        // only answers (no "method") to tool calls we let through
+        // only answers (no "method")
         if message.get("method").is_some() {
             return message;
+        }
+        let rules = &self.engine.rules;
+        if let Some(result) = message.get_mut("result") {
+            // what the server offers (tools, prompts, files) and its own advice to the AI
+            match self.book.lock() {
+                Ok(mut book) => book.clean_offers(rules, result),
+                Err(_) => {
+                    if let Some(tools) = result.get_mut("tools") {
+                        *tools = json!([]);
+                    }
+                }
+            }
         }
         let Some(id) = message.get("id").cloned() else {
             return message;
@@ -351,26 +388,37 @@ impl Guard {
         let looks_like_tool_result = message.get("result").is_some_and(|r| {
             r.get("content").is_some_and(Value::is_array) || r.get("structuredContent").is_some()
         });
-        if !expected && !looks_like_tool_result {
+        // a file ("resources/read") or a ready-made prompt ("prompts/get") is text the AI reads too
+        let other_text = message.get("result").is_some_and(|r| {
+            r.get("contents").is_some_and(Value::is_array)
+                || r.get("messages").is_some_and(Value::is_array)
+        });
+        // the words of an error reach the AI as well
+        let is_error = message.get("result").is_none() && message.get("error").is_some();
+        if !expected && !looks_like_tool_result && !other_text && !is_error {
             return message;
         }
-        let Some(result) = message.get_mut("result") else {
+        let part = if is_error { "error" } else { "result" };
+        let Some(result) = message.get_mut(part) else {
             return message;
         };
-        let rules = &self.engine.rules;
         let mut problem: Option<String> = None;
         clean_strings(result, &mut |text: &mut String| {
+            // tricks are looked for first, in the text as it came: cleaning drops invisible letters
+            let trick = rules.check_input(text);
             let (hidden, _) = rules.redact(text);
             *text = hidden;
             if problem.is_none() {
                 if let Some(found) = rules.check_said(text) {
                     problem = Some(format!("it contained something the rules ban ({found})"));
-                } else if let Some(trick) = rules.check_input(text) {
+                } else if let Some(trick) = trick {
                     problem = Some(format!("it looked like a prompt-injection trick ({trick})"));
                 }
             }
         });
         match problem {
+            Some(why) if is_error || other_text => json!({ "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32603, "message": format!("OriGuard held back this answer: {why}.") } }),
             Some(why) => {
                 stopped_result(&id, &format!("OriGuard held back this tool result: {why}."))
             }

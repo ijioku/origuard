@@ -41,10 +41,15 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 1. **Phase 1 is done.** Publishing to PyPI and npm waits until the owner says yes (not yet, as of 15 Dec).
 2. **Phase 2:**
    - MCP gatekeeper: started. `origuard-mcp` (in `mcp/`) checks every tool call and cleans every tool result.
+     Since Dec 22 it also checks the server's tool list (`mcp/src/tools.rs`): tricks in descriptions, names and inputs,
+     and tools that change; `--lock tools.json` remembers tools between runs. 144 tools from 10 real servers: none
+     taken off by mistake.
      Tested against the real `@modelcontextprotocol/server-filesystem` server. Next: ask a person for `ask` calls
      (paid extra: Slack or phone approvals).
-   - Red team: `python tests/test_red_team.py --report`. 166 attacks, 162 stopped (round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
-     NATO spelling, Morse code, %-encoded keys, full-width @). The 4 left need a model that
+   - Red team: `python tests/test_red_team.py --report`. 194 attacks, 188 stopped (round 4 on Dec 22 added 28 tricks a person
+     can't see: smuggled emoji bytes, terminal codes, hidden HTML; 26 stopped. The other 2 are a polite order and a plain
+     link carrying data. Round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
+     NATO spelling, Morse code, %-encoded keys, full-width @). The 4 older gaps need a model that
      understands meaning (phase 3). Add attacks for every new feature to that file.
    - Basic MCP guard stays free (owner, 15 Dec); only its extras (approvals, dashboards, audit) are paid.
      It refuses JSON with a repeated key and any line it can't read strictly (fail closed).

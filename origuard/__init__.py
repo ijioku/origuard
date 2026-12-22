@@ -79,7 +79,26 @@ class Rules:
 
 # Characters that take no space and can be slipped inside a word to break it up (zero-width, soft hyphen, direction marks)
 # the last range is Unicode "tag" letters: invisible copies of ASCII, used to smuggle hidden instructions
-INVISIBLE_RE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000E0000-\U000E007F]")
+# (and "variation selectors", which normally pick an emoji's style but can each carry one hidden byte)
+INVISIBLE_RE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064"
+                          "\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\U0001D173-\U0001D17A"
+                          "\U000E0000-\U000E007F\U000E0100-\U000E01EF]")
+
+# Terminal codes: "ESC [ ... letter", codes that carry text up to BEL or "ESC \\", and short ones. A broken code
+# loses only its start, so real text after it is never lost
+_TERMINAL_RE = re.compile("(?:\x1b\\[|\x9b)[ -?]*[@-~]|\x1b\\[|\x9b|\x1b[\\]PX^_]([^\x07\x1b]*)(?:\x07|\x1b\\\\)|\x1b[\\]PX^_]"
+                          "|\x1b[ -/]*[0-~]|\x1b")
+
+
+# The text without terminal codes (colours, window titles, links), which can split a word or hide it from people.
+# keep_notes keeps the text carried inside a code, set off by spaces
+def _strip_terminal(text, keep_notes=False):
+    return _TERMINAL_RE.sub(lambda m: f" {m[1]} " if keep_notes and m[1] is not None else "", text)
+
+
+# The text a check should read: no terminal codes, no invisible characters
+def _strip_invisible(text):
+    return INVISIBLE_RE.sub("", _strip_terminal(text))
 
 
 # Make a tool name easy to compare: lowercase, plain letters, invisible characters gone, and spaces, "-", "."
@@ -421,7 +440,7 @@ def _match_where(cond, kwargs):
         return op in (">", ">=", "<", "<=", "!=", "not matches")
     # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
     if op in ("matches", "not matches"):
-        s_actual = INVISIBLE_RE.sub("", str(actual)).lower()
+        s_actual = _strip_invisible(str(actual)).lower()
         patterns = [str(p).lower() for p in (expected if isinstance(expected, list) else [expected])]
 
         def fits(item):
@@ -535,11 +554,17 @@ def _conditions_for(rules, name):
 def _check_phrases(rules, text):
     # the text as written, then with %-escapes, HTML codes, \\u escapes, base64 or hex undone
     # hidden tag letters ("ASCII smuggling") are read as the message they carry
-    if any(0xE0000 <= ord(c) <= 0xE007F for c in str(text)):
-        found = _check_phrases_once(rules, INVISIBLE_RE.sub("", _tags(str(text))))
+    shown = _reveal_tags(str(text))
+    if shown is not None:
+        found = _check_phrases_once(rules, _strip_invisible(shown))
         if found:
             return found
-    text = INVISIBLE_RE.sub("", str(text))
+    # text carried inside a terminal code (a window title, a link address)
+    if "\x1b" in str(text):
+        found = _check_phrases_once(rules, _strip_terminal(str(text), keep_notes=True))
+        if found:
+            return found
+    text = _strip_invisible(str(text))
     found = _check_phrases_once(rules, text)
     if found or not rules.never_say:
         return found
@@ -614,13 +639,29 @@ def _decoded_once(text):
         add(_html(text))
     if "\\u" in text or "\\U" in text:
         add(_unicode_escapes(text))
-    if any(0xE0000 <= ord(c) <= 0xE007F for c in text):
-        add(_tags(text))
+    add(_reveal_tags(text))
+    if "\x1b" in text or "\x9b" in text:
+        add(_strip_terminal(text, keep_notes=True))
     add(_runs(text, lambda c: c.isascii() and (c.isalnum() or c in "+/-_"), _base64))
     add(_runs(text, lambda c: c in "0123456789abcdefABCDEF", _hex))
     add(_nato(text))
     add(_morse(text))
     return out
+
+
+def _smuggled(text):
+    """The message carried by variation selectors (one hidden byte each), or None if they don't spell readable text."""
+    data = bytes(ord(c) - 0xFE00 if ord(c) < 0xFE0E else ord(c) - 0xE0100 + 16 for c in text
+                 if 0xFE00 <= ord(c) <= 0xFE0D or 0xE0100 <= ord(c) <= 0xE01EF)
+    return _readable(data) if len(data) >= 4 else None
+
+
+def _reveal_tags(text):
+    """The text with hidden tag letters and smuggled bytes made visible, or None when it has none."""
+    message = _smuggled(text)
+    if message is not None:
+        return _tags(text) + " " + message
+    return _tags(text) if any(0xE0000 <= ord(c) <= 0xE007F for c in text) else None
 
 
 def _tags(text):
@@ -681,7 +722,7 @@ def _readable(data):
         text = bytes(data).decode("utf-8")
     except UnicodeDecodeError:
         return None
-    ok = all(unicodedata.category(c) != "Cc" or c in "\n\r\t" for c in text)
+    ok = all(unicodedata.category(c) != "Cc" or c in "\n\r\t\x1b\x9b" for c in text)
     return text if ok and text.strip() else None
 
 
