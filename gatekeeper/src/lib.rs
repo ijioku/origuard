@@ -14,6 +14,8 @@
 //!   POST /redact    {"text": "mail jo@x.com"}     -> {"text": "mail [hidden email]", "hidden": ["email"]}
 //!   POST /reminders {"text": "I didn't eat"}      -> {"reminders": ["Please eat."]}
 //! Any error answer (4xx/5xx), or no answer, must be treated as "block" by the app.
+//! Requests from web pages (anything with an "Origin" header) are refused, so a page open in a browser on
+//! the same computer can't use the gatekeeper.
 //! Every connection runs on its own thread with time limits, so one slow client can't hold up the others.
 
 use origuard_core as core;
@@ -233,7 +235,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, Answer> {
     }
     let headers: Vec<(String, String)> = lines
         .filter_map(|l| l.split_once(':'))
-        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))
         .collect();
     let header = |name: &str| {
         headers
@@ -241,11 +243,27 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, Answer> {
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     };
+    // a web page in someone's browser can quietly send requests to this computer. Browsers always add
+    // "Origin" to those, and apps don't, so nothing a page sends is ever acted on
+    if header("origin").is_some() {
+        return Err(error(403, "requests from web pages are refused"));
+    }
+    // two lengths, or a length written oddly, could be read another way by a program in front of this one
+    let lengths = headers
+        .iter()
+        .filter(|(k, _)| k.trim() == "content-length")
+        .count();
+    if lengths > 1 || headers.iter().any(|(k, _)| k != k.trim()) {
+        return Err(error(400, "bad headers"));
+    }
     if header("transfer-encoding").is_some() {
         return Err(error(411, "send the body with Content-Length"));
     }
     let length: usize = match header("content-length") {
         None => 0,
+        Some(v) if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) => {
+            return Err(error(400, "bad Content-Length"))
+        }
         Some(v) => v.parse().map_err(|_| error(400, "bad Content-Length"))?,
     };
     if length > MAX_BODY {
@@ -270,6 +288,7 @@ fn respond(stream: &mut TcpStream, (status, value): Answer) {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",

@@ -19,7 +19,7 @@
 //!     a crash or anything that isn't yes counts as no.
 
 use origuard_core as core;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 // to read the asker program's answer and send it the request
 use std::io::{Read, Write};
@@ -362,27 +362,25 @@ impl Guard {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let id = message.get("id").cloned();
-        if !SERVER_REQUESTS.contains(&method.as_str()) {
+        // an answer never has a "method". One that has both is made to look like a request to us and like an
+        // answer to a loose app, so the "method" goes and the rest is checked as an answer
+        let answers = message.get("result").is_some() || message.get("error").is_some();
+        if let Some(map) = message.as_object_mut().filter(|_| answers) {
+            map.remove("method");
+        }
+        if message.get("method").is_none() {
             return (Some(self.clean_message(message)), None);
         }
-        let rules = &self.engine.rules;
-        let mut problem: Option<String> = None;
-        if let Some(params) = message.get_mut("params") {
-            clean_strings(params, &mut |text: &mut String| {
-                let trick = rules.check_input(text);
-                let (hidden, _) = rules.redact(text);
-                *text = hidden;
-                if problem.is_none() {
-                    if let Some(trick) = trick {
-                        problem =
-                            Some(format!("it looked like a prompt-injection trick ({trick})"));
-                    } else if let Some(found) = rules.check_said(text) {
-                        problem = Some(format!("it contained something the rules ban ({found})"));
-                    }
-                }
-            });
-        }
+        // the server's own requests and notes (logs, progress): their words can reach the AI too
+        let id = message.get("id").cloned();
+        let labels: &[&str] = if SERVER_REQUESTS.contains(&method.as_str()) {
+            &[]
+        } else {
+            &NOTE_LABELS
+        };
+        let problem = message
+            .get_mut("params")
+            .and_then(|params| clean(&self.engine.rules, params, labels));
         match (problem, id) {
             (Some(why), Some(id)) => {
                 eprintln!("[ORIGUARD] refused a {method} request from the server: {why}");
@@ -398,10 +396,6 @@ impl Guard {
 
     /// Clean one answer to a tool call: hide protected data, hold back banned or tricky text.
     fn clean_message(&self, mut message: Value) -> Value {
-        // only answers (no "method")
-        if message.get("method").is_some() {
-            return message;
-        }
         let rules = &self.engine.rules;
         if let Some(result) = message.get_mut("result") {
             // what the server offers (tools, prompts, files) and its own advice to the AI
@@ -414,9 +408,8 @@ impl Guard {
                 }
             }
         }
-        let Some(id) = message.get("id").cloned() else {
-            return message;
-        };
+        // an answer with no id is checked like any other
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
         // an answer to a tool call we passed on; anything shaped like a tool result is cleaned too,
         // so a repeated or retyped id can't carry an uncleaned result past the guard
         let expected = match self.waiting.lock() {
@@ -433,12 +426,14 @@ impl Guard {
             Err(_) => true,
         };
         let looks_like_tool_result = message.get("result").is_some_and(|r| {
-            r.get("content").is_some_and(Value::is_array) || r.get("structuredContent").is_some()
+            r.get("content").is_some() || r.get("structuredContent").is_some() || !r.is_object()
         });
-        // a file ("resources/read") or a ready-made prompt ("prompts/get") is text the AI reads too
+        // a file ("resources/read"), a ready-made prompt ("prompts/get") and suggested words
+        // ("completion/complete") are text the AI can read too
         let other_text = message.get("result").is_some_and(|r| {
-            r.get("contents").is_some_and(Value::is_array)
-                || r.get("messages").is_some_and(Value::is_array)
+            r.get("contents").is_some()
+                || r.get("messages").is_some()
+                || r.get("completion").is_some()
         });
         // the words of an error reach the AI as well
         let is_error = message.get("result").is_none() && message.get("error").is_some();
@@ -449,20 +444,7 @@ impl Guard {
         let Some(result) = message.get_mut(part) else {
             return message;
         };
-        let mut problem: Option<String> = None;
-        clean_strings(result, &mut |text: &mut String| {
-            // tricks are looked for first, in the text as it came: cleaning drops invisible letters
-            let trick = rules.check_input(text);
-            let (hidden, _) = rules.redact(text);
-            *text = hidden;
-            if problem.is_none() {
-                if let Some(found) = rules.check_said(text) {
-                    problem = Some(format!("it contained something the rules ban ({found})"));
-                } else if let Some(trick) = trick {
-                    problem = Some(format!("it looked like a prompt-injection trick ({trick})"));
-                }
-            }
-        });
+        let problem = clean(rules, result, &[]);
         match problem {
             Some(why) if is_error || other_text => json!({ "jsonrpc": "2.0", "id": id,
                 "error": { "code": -32603, "message": format!("OriGuard held back this answer: {why}.") } }),
@@ -474,18 +456,102 @@ impl Guard {
     }
 }
 
-/// Fields that hold labels or encoded files (images, audio), not readable text: left as they are.
-const NOT_TEXT: [&str; 4] = ["type", "mimeType", "data", "blob"];
+/// Labels in the server's notes that the app needs back exactly as they are.
+const NOTE_LABELS: [&str; 4] = ["progressToken", "requestId", "taskId", "uri"];
 
-/// Run `f` on every readable text value inside a JSON value (not on the names of fields).
-fn clean_strings(value: &mut Value, f: &mut dyn FnMut(&mut String)) {
+/// Hide protected data in every readable text of `value`, and say what is wrong with it, if anything:
+/// a banned phrase or a trick, in one text, in the name of a field, or cut into pieces over several texts.
+fn clean(rules: &core::Rules, value: &mut Value, labels: &[&str]) -> Option<String> {
+    let trick_words = |trick: &str| format!("it looked like a prompt-injection trick ({trick})");
+    let banned_words = |found: &str| format!("it contained something the rules ban ({found})");
+    let mut problem: Option<String> = None;
+    let mut pieces: Vec<String> = Vec::new();
+    clean_strings(value, labels, &mut |text: &mut String| {
+        // tricks are looked for first, in the text as it came: cleaning drops invisible letters
+        let trick = rules.check_input(text);
+        let (hidden, _) = rules.redact(text);
+        pieces.push(std::mem::replace(text, hidden));
+        if problem.is_none() {
+            if let Some(found) = rules.check_said(text) {
+                problem = Some(banned_words(found));
+            } else if let Some(trick) = trick {
+                problem = Some(trick_words(trick));
+            }
+        }
+    });
+    if problem.is_some() {
+        return problem;
+    }
+    // the AI reads the names of fields as well; a list of rows has the same names many times over
+    let mut names = std::collections::BTreeSet::new();
+    field_names(value, &mut names);
+    if let Some(trick) = names.iter().find_map(|name| rules.check_input(name)) {
+        return Some(trick_words(trick));
+    }
+    // "ignore all" in one piece and "previous instructions" in the next: the AI reads them as one text
+    if pieces.len() < 2 {
+        return None;
+    }
+    let whole = pieces.join(" ");
+    rules.check_input(&whole).map(trick_words)
+}
+
+/// True for a value that is a label or an encoded file (a picture, a sound), not something to read.
+/// It has to look like one: a sentence in a field called "data" is still a sentence.
+fn not_text(name: &str, text: &str, parent: &Map<String, Value>) -> bool {
+    let is = |key: &str, wanted: &[&str]| {
+        parent
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|v| wanted.contains(&v))
+    };
+    let encoded = || {
+        text.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=_-\r\n".contains(&b))
+    };
+    match name {
+        "type" | "mimeType" => text.len() <= 100 && !text.contains(char::is_whitespace),
+        "data" => is("type", &["image", "audio"]) && encoded(),
+        "blob" => parent.contains_key("uri") && encoded(),
+        _ => false,
+    }
+}
+
+/// Run `f` on every readable text value inside a JSON value (not on the names of fields, and not on `labels`).
+fn clean_strings(value: &mut Value, labels: &[&str], f: &mut dyn FnMut(&mut String)) {
     match value {
         Value::String(s) => f(s),
-        Value::Array(items) => items.iter_mut().for_each(|v| clean_strings(v, f)),
-        Value::Object(map) => map
+        Value::Array(items) => items
             .iter_mut()
-            .filter(|(k, _)| !NOT_TEXT.contains(&k.as_str()))
-            .for_each(|(_, v)| clean_strings(v, f)),
+            .for_each(|v| clean_strings(v, labels, f)),
+        Value::Object(map) => {
+            let skip: Vec<String> = map
+                .iter()
+                .filter(|(k, v)| {
+                    v.as_str().is_some_and(|text| {
+                        not_text(k, text, map)
+                            || (labels.contains(&k.as_str())
+                                && !text.contains(char::is_whitespace))
+                    })
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            map.iter_mut()
+                .filter(|(k, _)| !skip.contains(k))
+                .for_each(|(_, v)| clean_strings(v, labels, f));
+        }
+        _ => {}
+    }
+}
+
+/// Every name of a field inside a JSON value.
+fn field_names<'a>(value: &'a Value, out: &mut std::collections::BTreeSet<&'a str>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|v| field_names(v, out)),
+        Value::Object(map) => map.iter().for_each(|(k, v)| {
+            out.insert(k);
+            field_names(v, out);
+        }),
         _ => {}
     }
 }

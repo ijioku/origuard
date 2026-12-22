@@ -307,3 +307,65 @@ fn order_rules_are_kept_per_chat() {
     }
     assert_eq!(ask("/new_chat", json!({})).0, 400);
 }
+
+// ---- tricks aimed at the gatekeeper itself (round 9) ----
+
+#[test]
+fn a_web_page_in_the_browser_cannot_talk_to_the_gatekeeper() {
+    // a page on any website can quietly send requests to this computer; browsers always add "Origin".
+    // Without this, a page could call /new_chat and switch an order rule off again
+    let (mut child, port) = start(
+        "default = allow\nnever_do: send_email after read_web = block\n",
+        None,
+    );
+    let read = json!({ "tool": "read_web", "chat": "a" }).to_string();
+    let email = json!({ "tool": "send_email", "chat": "a" }).to_string();
+    post_raw(port, "/check", &read, "");
+    let (status, _) = post_raw(
+        port,
+        "/new_chat",
+        r#"{"chat": "a"}"#,
+        "Origin: https://evil.example\r\n",
+    );
+    assert_eq!(status, 403);
+    let (_, body) = post_raw(port, "/check", &email, "");
+    assert!(body.contains("\"block\""), "{body}");
+    child.kill().unwrap();
+}
+
+#[test]
+fn two_lengths_or_odd_lengths_are_refused() {
+    // a program in front of the gatekeeper could go by the other length and read another request
+    let (mut child, port) = start("default = allow\n", None);
+    for lengths in [
+        "Content-Length: 2\r\nContent-Length: 40\r\n",
+        "Content-Length: +2\r\n",
+        "Content-Length: -1\r\n",
+        "Content-Length : 2\r\n",
+    ] {
+        let request = format!("GET /health HTTP/1.1\r\nHost: x\r\n{lengths}\r\n{{}}");
+        assert_eq!(send(port, &request).0, 400, "{lengths}");
+    }
+    child.kill().unwrap();
+}
+
+#[test]
+fn calls_at_the_same_moment_cannot_beat_the_rules() {
+    let (mut child, port) = start(
+        "default = allow\nnever_do: look_up more than 5 per hour = block\n",
+        None,
+    );
+    let sent: usize = std::thread::scope(|s| {
+        let tries: Vec<_> = (0..40)
+            .map(|_| {
+                s.spawn(move || {
+                    let body = json!({ "tool": "look_up" }).to_string();
+                    usize::from(post_raw(port, "/check", &body, "").1.contains("\"allow\""))
+                })
+            })
+            .collect();
+        tries.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert_eq!(sent, 5);
+    child.kill().unwrap();
+}
