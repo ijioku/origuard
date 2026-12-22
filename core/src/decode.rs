@@ -34,10 +34,18 @@ pub fn strip_invisible(text: &str) -> std::borrow::Cow<'_, str> {
 /// Like `strip_invisible`, but for text that is passed on: a variation selector that really styles the
 /// character before it (an emoji, a Japanese letter, a "1" in a keycap) stays.
 pub fn strip_hidden(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.chars().any(|c| is_invisible(c) || is_escape(c)) {
+    // control characters nobody sees (not tabs or line ends): one inside a key would hide the key
+    let unseen = |c: char| c.is_control() && !crate::is_space(c);
+    if !text
+        .chars()
+        .any(|c| is_invisible(c) || is_escape(c) || unseen(c))
+    {
         return std::borrow::Cow::Borrowed(text);
     }
-    let plain: Vec<char> = strip_terminal(text, false).chars().collect();
+    let plain: Vec<char> = strip_terminal(text, false)
+        .chars()
+        .filter(|&c| !unseen(c))
+        .collect();
     let mut out = String::with_capacity(text.len());
     for (i, &c) in plain.iter().enumerate() {
         let styles = is_selector(c)

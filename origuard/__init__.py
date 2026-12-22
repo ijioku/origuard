@@ -109,7 +109,8 @@ def _strip_invisible(text):
 # Make a tool name easy to compare: lowercase, plain letters, invisible characters gone, and spaces, "-", "."
 # and "/" (and each new word in camelCase) as "_": " Send Email ", "sendEmail" and "send-email" all become "send_email"
 def clean_name(name):
-    visible = INVISIBLE_RE.sub("", str(name)).strip()
+    # control characters go too: some servers drop them, and then "d\0elete_files" is "delete_files"
+    visible = re.sub(r"[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f]", "", INVISIBLE_RE.sub("", str(name))).strip()
     split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", visible)
     return re.sub(r"[\s\-./:]+", "_", fold(split))
 

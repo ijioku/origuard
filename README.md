@@ -178,6 +178,9 @@ before running a tool. It never runs tools itself: your app asks a human for `as
 cargo run --release -p origuard-gatekeeper -- never.zen --port 7878
 ```
 
+Requests sent by web pages (browsers mark them with an `Origin` header) are refused, so a website open on the same
+computer can't use the gatekeeper or start a new chat to switch an order rule off.
+
 ```
 POST /check      {"tool": "send_money", "args": {"amount": 9000}}  ->  {"tool": "send_money", "policy": "block"}
                  (add "chat": "<id>" to keep order rules apart per chat)

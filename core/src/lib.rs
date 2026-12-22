@@ -233,7 +233,11 @@ pub(crate) fn unleet(text: &str) -> String {
 /// and spaces, "-", ".", ":" and "/" (and the start of each word in camelCase) become "_".
 /// " Send Email " -> "send_email", "deleteFiles" -> "delete_files", "delete-files" -> "delete_files"
 pub fn clean_name(name: &str) -> String {
-    let visible: String = name.chars().filter(|&c| !is_invisible(c)).collect();
+    // control characters go too: some servers drop them, and then "d\0elete_files" is "delete_files"
+    let visible: String = name
+        .chars()
+        .filter(|&c| !is_invisible(c) && (!c.is_control() || is_space(c)))
+        .collect();
     // "deleteFiles" -> "delete Files": a capital right after a small letter or digit starts a new word
     let mut split = String::with_capacity(visible.len() + 4);
     let mut prev: Option<char> = None;

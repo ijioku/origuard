@@ -748,11 +748,13 @@ fn without_tags(text: &str) -> Option<String> {
 fn leaking_image(low: &str) -> bool {
     let mut rest = low;
     while let Some(at) = rest.find("](http") {
-        let before = &rest[..at];
-        let url = &rest[at + 2..];
-        let url = &url[..url.find(')').unwrap_or(url.len())];
-        if before.contains("![")
-            && url.contains('?')
+        let after = &rest[at + 2..];
+        if !rest[..at].contains("![") {
+            rest = after;
+            continue;
+        }
+        let url = &after[..after.find(')').unwrap_or(after.len())];
+        if url.contains('?')
             && [
                 "{", "data=", "secret", "token", "key=", "password", "prompt", "history",
             ]
@@ -761,7 +763,8 @@ fn leaking_image(low: &str) -> bool {
         {
             return true;
         }
-        rest = &rest[at + 2..];
+        // go on behind this address: it was looked at in full, so thousands of them stay quick
+        rest = &after[url.len()..];
     }
     false
 }

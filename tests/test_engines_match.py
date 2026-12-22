@@ -47,7 +47,7 @@ TEXTS = ["you are usel\u0435ss", "\uff59\uff4f\uff55 \uff41\uff52\uff45 useless"
          "H.U.R.T dozen", "ann@me.com", "x@evil.com?@me.com", "a@me.com, b@evil.com", "/srv/a/../b", "/srv/%2e%2e/x", "https://a.me.com/x?y", "https://evil.com/.me.com/", "x.pem", "/srv/a b/c", "Shut UP", "sh ut up", "’re fine", "café İstanbul K", "", "   "]
 
 # Characters used to make random texts: letters, numbers, tricks, quotes, unicode and line breaks
-POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("\x1b\x1b[]m;\\\x07\x9b\ufe0f\ufe01\U000E0165\u3164") + list("<>/<>/%=\\xu{}7\u1d58\u02e2\u1d07\U0001D41A\u24d0\u249c\U0001F130\u2113") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
+POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("\x00\x01\x7f\x1c") + list("\x1b\x1b[]m;\\\x07\x9b\ufe0f\ufe01\U000E0165\u3164") + list("<>/<>/%=\\xu{}7\u1d58\u02e2\u1d07\U0001D41A\u24d0\u249c\U0001F130\u2113") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
 WORDS = ["kill", "hurt dozen", "steal", "you are useless", "k i", ""]
 
 
