@@ -4,17 +4,20 @@
 //!   "args": ["rules.zen", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/my/folder"]
 //! Add `--lock tools.json` before the `--` to remember the server's tools between runs: the first run saves
 //! them, and later a tool that is new or different is held back until a person deletes that file.
+//! Add `--ask <program>` to ask a person about "ask" calls: the program gets the call as one line of JSON
+//! and must print `yes` (origuard-pro's `origuard-pro-approve` asks on Slack or Telegram). Without it,
+//! "ask" calls are stopped. `--ask-timeout <seconds>` sets how long to wait (default 300); no answer is no.
 //! The app then talks to the server through OriGuard, which checks every tool call.
 
 use origuard_core as core;
-use origuard_mcp::{read_line_capped, Guard, ToolBook, MAX_LINE};
+use origuard_mcp::{command_asker, read_line_capped, Guard, ToolBook, MAX_LINE};
 use std::io::{BufReader, Write};
 use std::process::{exit, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 fn usage() -> ! {
-    eprintln!("usage: origuard-mcp <rules.zen> [--lock <tools.json>] -- <server command> [server arguments...]");
+    eprintln!("usage: origuard-mcp <rules.zen> [--lock <tools.json>] [--ask <program>] [--ask-timeout <seconds>] -- <server command> [server arguments...]");
     exit(2);
 }
 
@@ -26,11 +29,26 @@ fn main() {
     if split + 1 >= args.len() {
         usage();
     }
-    let lock = match &args[..split] {
-        [_] => None,
-        [_, flag, file] if flag == "--lock" => Some(std::path::Path::new(file)),
-        _ => usage(),
-    };
+    // the settings before the "--": the rules file first, then any flags, each with one value
+    let (mut lock, mut ask, mut ask_timeout) = (None, None, 300u64);
+    let mut flags = args[1..split].iter();
+    while let Some(flag) = flags.next() {
+        // every flag needs a value, and each flag may appear only once
+        let Some(value) = flags.next() else { usage() };
+        match flag.as_str() {
+            "--lock" if lock.is_none() => lock = Some(std::path::Path::new(value)),
+            "--ask" if ask.is_none() => ask = Some(std::path::PathBuf::from(value)),
+            // 1 second to 1 day; anything else is a mistake
+            "--ask-timeout" => match value.parse::<u64>() {
+                Ok(n) if (1..=86_400).contains(&n) => ask_timeout = n,
+                _ => usage(),
+            },
+            _ => usage(),
+        }
+    }
+    if split == 0 {
+        usage();
+    }
     let path = &args[0];
     let server = &args[split + 1..];
 
@@ -47,7 +65,7 @@ fn main() {
         eprintln!("[ORIGUARD] {}", core::MEANING_NEEDS_CHECKER);
         exit(1);
     }
-    let guard = Arc::new(match lock {
+    let guard = match lock {
         None => Guard::new(rules),
         Some(file) => {
             let book = ToolBook::with_file(file).unwrap_or_else(|e| {
@@ -56,7 +74,16 @@ fn main() {
             });
             Guard::with_book(rules, book)
         }
-    });
+    };
+    // with --ask, "ask" calls go to that program; without it, they are stopped
+    let guard = match ask {
+        Some(program) => {
+            guard.with_asker(command_asker(program, std::time::Duration::from_secs(ask_timeout)))
+        }
+        None => guard,
+    };
+    // shared by the two directions below
+    let guard = Arc::new(guard);
 
     // start the real MCP server; its error messages go straight to ours
     let mut child = Command::new(&server[0])
