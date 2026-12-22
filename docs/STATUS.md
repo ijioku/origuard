@@ -34,7 +34,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
   - The guard ignores the advice lines `do:`, `instead:` and `define:`.
 - **Command:** `origuard check rules.zen` lists mistakes, shows what each rule does, and runs the `test:` lines.
 - **Builds:** CI builds wheels and npm packages for Windows, macOS (Intel and Apple), and Linux (x64 and ARM). Nothing is published to PyPI or npm yet; ask the owner first.
-- **Licence:** FSL-1.1-ALv2. Paid features will live in a separate package behind a signed licence key.
+- **Licence:** PolyForm Perimeter 1.0.0 (switched from FSL-1.1-ALv2 on Dec 22 2026, owner's decision). Paid features will live in a separate package behind a signed licence key.
 
 ## Next (roadmap phases)
 
