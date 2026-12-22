@@ -19,6 +19,7 @@ type ParsedRules<'py> = (
     Vec<String>,
     &'static str,
     Vec<AfterRow<'py>>,
+    Option<(Vec<String>, &'static str)>,
 );
 
 /// One order rule for Python: (tool, [tools that switch it on], None or (arg, op, value), policy).
@@ -108,6 +109,9 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
             .collect(),
         rules.meaning.map_or("", |p| p.as_str()),
         after,
+        rules
+            .links
+            .map(|l| (l.allow, if l.block { "block" } else { "redact" })),
     ))
 }
 

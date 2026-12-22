@@ -23,6 +23,7 @@ never_do: send_email more than 20 per hour = block   # rate limit: per second, m
 never_do: send_email after read_web, read_inbox = ask   # order rule: stricter once outside text was read
 protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
 protect: personal_data         # emails, phone numbers and card numbers are hidden: guard.redact(text)
+protect: links except "mysite.com", "*.partner.org" = block   # link lock: only these websites
 protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
 protect: meaning               # also check by meaning (paid add-on, origuard-pro; won't start without it)
 format: json                   # check_text fails unless the reply is valid JSON
@@ -42,7 +43,7 @@ Text comparisons ignore case. If a number can't be read, or the argument is miss
 Banned phrases are caught even with lookalike letters (Cyrillic or Greek letters that look Latin, full-width letters).
 
 A rule with no policy blocks. When two rules disagree, the stricter one wins.
-`protect:` takes `secrets`, `emails`, `phones`, `cards`, `personal_data` (emails, phones and cards) or `injection`, then `= redact` (the default) or `= block`.
+`protect:` takes `secrets`, `emails`, `phones`, `cards`, `personal_data` (emails, phones and cards), `links` or `injection`, then `= redact` (the default) or `= block`.
 `guard.redact(text)` returns the text with each one replaced by `[hidden email]` and so on, plus a list of what was hidden;
 `guard.check_text(text)` fails with `protect: secret` and the like for `= block` kinds. It catches common formats
 (known API key shapes, long random strings, `password = ...`, private key blocks, emails, cards that pass the card checksum,
@@ -55,6 +56,16 @@ or hidden by terminal colour codes, and orders to the AI in hidden HTML.
 A rate limit counts each time the tool runs (with a pattern, all matching tools count together). Once the count in the window
 reaches the number, the next call gets the limit's policy (`ask` or `block`). The gatekeeper counts each `/check` it doesn't block.
 Rate limits need the Rust engine.
+
+**The link lock** (`protect: links`) is an allow-list for websites. A link can carry private data out
+(`https://evil.example/?q=<your secret>`), and a picture link does it without a click. It works on replies, tool arguments,
+and tool results in the MCP guard. Other links are hidden as `[hidden link]`, or stop the text with `= block`:
+- `"mysite.com"` also covers `www.mysite.com`; use `"*.mysite.com"` for every site under it. No `except` means no links at all;
+- write one line with every website in it: a second `protect: links` line stops startup;
+- where programs disagree about where a link goes (`https://mysite.com\@evil.example`), it counts as not allowed;
+- only list websites you trust: a page on an allowed website can still send visitors somewhere else;
+- it reads addresses with `https://`, `www.` or `//`, and plain names like `evil.com` or `evil.dev/page`. A plain name with a
+  less common ending and nothing behind it (`evil.dev`) looks like a file name and is left alone.
 
 **Order rules** (`after`) are for text from outside. A web page or email can carry hidden orders, and no filter spots them all,
 so once a reading tool has run, the tools you name get stricter for the rest of the chat, whatever the page said:
