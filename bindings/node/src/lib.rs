@@ -36,10 +36,16 @@ impl Engine {
         self.engine.decide(&tool, pairs.as_deref()).as_str()
     }
 
-    /// Count one use of a tool for rate limits (call it after the tool ran).
+    /// Count one use of a tool, for rate limits and order rules (call it just before the tool runs).
     #[napi]
     pub fn record(&self, tool: String) {
         self.engine.record(&tool)
+    }
+
+    /// Order rules forget what was read so far (rate limits keep counting).
+    #[napi]
+    pub fn new_chat(&self) {
+        self.engine.new_chat(None)
     }
 
     /// The first banned phrase in the text, or null if the text is fine.

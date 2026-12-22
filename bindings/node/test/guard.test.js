@@ -171,3 +171,14 @@ test("format: headings", () => {
   assert.deepEqual(g.checkText("Summary: x\nAnswer: y"), [true, ""]);
   assert.deepEqual(g.checkText("Answer: y"), [false, "format: headings"]);
 });
+
+test("order rules: never_do ... after ...", async () => {
+  const g = new Guard({
+    text: "never_do: send_email = allow\nnever_do: read_web = allow\nnever_do: send_email after read_web = block",
+  });
+  assert.equal(await g.call("sendEmail", () => "SENT"), "SENT");
+  await g.call("readWeb", () => "a page");
+  assert.match(await g.call("sendEmail", () => "SENT"), /BLOCKED/);
+  g.newChat();
+  assert.equal(await g.call("sendEmail", () => "SENT"), "SENT");
+});

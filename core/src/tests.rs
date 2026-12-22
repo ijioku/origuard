@@ -744,3 +744,116 @@ fn round_three_decoders() {
     );
     assert_eq!(crate::reveal_tags("plain"), None);
 }
+
+#[test]
+fn order_rules() {
+    let rules =
+        "never_do: send_email = allow\nnever_do: post_note = allow\nnever_do: read_* = allow\n\
+never_do: send_email after read_web, read_inbox = ask\n\
+never_do: post_note after read_web where to not matches \"*@me.com\"";
+    let new = || Engine::new(parse_rules(rules, "t").unwrap());
+    let none: Option<&[(&str, &str)]> = None;
+    let e = new();
+    // nothing was read yet, and reading a file is not on the list
+    assert_eq!(e.decide("send_email", none), Policy::Allow);
+    e.record("read_file");
+    assert_eq!(e.decide("send_email", none), Policy::Allow);
+    // asking what would happen changes nothing
+    e.decide("read_web", none);
+    assert_eq!(e.decide("send_email", none), Policy::Allow);
+    e.record("read_web");
+    assert_eq!(e.decide("send_email", none), Policy::Ask);
+    assert_eq!(e.decide("sendEmail", none), Policy::Ask);
+    // with a "where": only the calls it is about, and no policy means block
+    let to = |who| Some([("to", who)]);
+    assert_eq!(
+        e.decide("post_note", to("jo@me.com").as_ref().map(|a| &a[..])),
+        Policy::Allow
+    );
+    assert_eq!(
+        e.decide("post_note", to("x@evil.com").as_ref().map(|a| &a[..])),
+        Policy::Block
+    );
+    e.new_chat(None);
+    assert_eq!(e.decide("send_email", none), Policy::Allow);
+
+    // chats are kept apart, but a call without a chat name is never the loose end
+    let e = new();
+    let any = |p| p != Policy::Block;
+    e.take_in(Some("a"), "read_web", none, any);
+    assert_eq!(e.take_in(Some("a"), "send_email", none, any), Policy::Ask);
+    assert_eq!(e.take_in(Some("b"), "send_email", none, any), Policy::Allow);
+    assert_eq!(e.take("send_email", none, any), Policy::Ask);
+    e.new_chat(Some("b"));
+    assert_eq!(e.take_in(Some("a"), "send_email", none, any), Policy::Ask);
+    e.new_chat(Some("a"));
+    assert_eq!(e.take_in(Some("a"), "send_email", none, any), Policy::Allow);
+    e.take("read_web", none, any);
+    assert_eq!(e.take_in(Some("b"), "send_email", none, any), Policy::Ask);
+    // a chat name too long to remember makes everyone stricter instead of being forgotten
+    let e = new();
+    e.take_in(Some(&"x".repeat(5000)), "read_web", none, any);
+    assert_eq!(e.take_in(Some("b"), "send_email", none, any), Policy::Ask);
+
+    // a call that was refused read nothing, so it doesn't count
+    let e = Engine::new(
+        parse_rules(
+            "never_do: read_web = block\nnever_do: send = allow\nnever_do: send after read_web",
+            "t",
+        )
+        .unwrap(),
+    );
+    e.take("read_web", none, any);
+    assert_eq!(e.decide("send", none), Policy::Allow);
+}
+
+#[test]
+fn order_rules_mistakes() {
+    for bad in [
+        "never_do: send after = ask",
+        "never_do: after read_web = ask",
+        "never_do: send after read_web = allow",
+        "never_do: send after read_web = maybe",
+        "never_do: send after read_web or read_inbox = ask",
+        "never_do: send after read_web and read_inbox = ask",
+        "never_do: send after read_web, = ask",
+        "never_do: send after \"read_web\" = ask",
+        "never_do: \"send after read_web = ask",
+        "never_do: send after read_web after read_inbox = ask",
+        "never_do: send, post after read_web = ask",
+        "never_do: send more than 2 per hour after read_web = ask",
+        "never_do: send after read_web more than 2 per hour = ask",
+        "never_do: send where amount > 5 after read_web = ask",
+        "never_do: send where to contains \"x\" after read_web = ask",
+        "never_do: send where to contains it's after read_web = ask",
+    ] {
+        assert!(parse_rules(bad, "t").is_err(), "{bad}");
+    }
+    // these are not order rules
+    for fine in [
+        "never_do: after = block",
+        "never_do: look_after = block",
+        "never_do: send where text contains \"the day after tomorrow\" = ask",
+        "never_do: send where text contains after = ask",
+    ] {
+        assert!(parse_rules(fine, "t").unwrap().after.is_empty(), "{fine}");
+    }
+    let one = parse_rules("never_do: send\tAFTER\tread web,read_inbox", "t").unwrap();
+    assert_eq!(one.after[0].tool, "send");
+    assert_eq!(one.after[0].sources, ["read_web", "read_inbox"]);
+}
+
+#[test]
+fn order_rules_in_test_lines() {
+    let text = "never_do: send = allow\nnever_do: send after read_* = ask\n\
+never_do: send after read_web where to == \"x\"\n\
+test: send => allow\ntest: send after read_web => ask\ntest: send(to=\"x\") after read_web => block\n\
+test: send(to=\"see you after lunch\") => allow\ntest: send(to=\"y\") after open, read_file => ask\n\
+test: send after or => ask";
+    let got: Vec<bool> = run_tests(text, "t")
+        .unwrap()
+        .iter()
+        .map(|r| r.passed)
+        .collect();
+    assert_eq!(got, [true, true, true, true, true, false]);
+}

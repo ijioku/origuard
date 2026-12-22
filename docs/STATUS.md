@@ -7,6 +7,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 - **Engine:** in Rust (`core/`). Python wrapper (`origuard/`, `bindings/python/`), TypeScript wrapper (`bindings/node/`), and the gatekeeper web server for every other language (`gatekeeper/`).
 - **Orizen rules:**
   - `never_do:`: allow, ask or block a tool. Supports `where` conditions, name patterns like `delete_*`, and rate limits like `more than 20 per hour`.
+    Order rules (Dec 22, `core/src/order.rs`): `never_do: send_email after read_web = ask`, kept per chat.
     Allow-lists: `where to not matches "*@me.com", "*@partner.org" = block` (every item must fit; see README).
   - `never_say:`: banned phrases, checked in replies and inside tool arguments.
   - `when:`: reminders.
@@ -50,7 +51,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
-   - Red team: `python tests/test_red_team.py --report`. 200 attacks, 194 stopped (round 5 on Dec 22 added 6 approval
+   - Red team: `python tests/test_red_team.py --report`. 214 attacks, 207 stopped (round 6 on Dec 22 added 14 tries
+     against order rules, 13 stopped; the other is a reading tool the rules don't name. Round 5 on Dec 22 added 6 approval
      tricks, all stopped: an approval function that answers "no", 1 or a fake-true object no longer counts as yes;
      only a real True does. Round 4 on Dec 22 added 28 tricks a person
      can't see: smuggled emoji bytes, terminal codes, hidden HTML; 26 stopped. The other 2 are a polite order and a plain
@@ -66,6 +68,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
    - Slack or phone approvals
    - rule packs
    - other-language keywords, checked by native speakers
+   - Next from the open-source study (origuard-pro `docs/NEXT-STEPS.md`, section 11): the link lock (`protect: links`),
+     then the scoreboard.
 3. **Phase 3:**
    - model-based checks (injection, unsafe content with the always-blocked hard list, topics)
    - tamper-proof audit log

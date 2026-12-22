@@ -103,9 +103,14 @@ class Guard {
     } else {
       this._log(name, "allowed", args);
     }
-    // count the use for rate limits, then (only now) the real tool runs
+    // count the use for rate limits and order rules, then (only now) the real tool runs
     this.engine.record(String(tool));
     return func(args);
+  }
+
+  // Start a fresh chat: "send_email after read_web" rules forget what was read. Rate limits keep counting.
+  newChat() {
+    this.engine.newChat();
   }
 
   // Wrap tool functions so every call goes through the guard. Each tool takes one object of named arguments.

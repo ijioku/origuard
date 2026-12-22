@@ -27,6 +27,9 @@ def check(path):
             print(f"  never_do {tool} where {arg} {op} {value}: {policy}")
     for tool, most, window, policy in rules.limits:
         print(f"  never_do {tool} more than {most} per {WINDOWS.get(window, f'{window}s')}: {policy}")
+    for tool, sources, cond, policy in rules.after:
+        where = " where {} {} {}".format(*cond) if cond else ""
+        print(f"  never_do {tool} after {', '.join(sources)}{where}: {policy}")
     risky = " (tools with risky names still ask)" if rules.default == "allow" else ""
     print(f"  any other tool: {rules.default}{risky}")
     print(f"  banned phrases: {len(rules.never_say)}, reminders: {len(rules.when)}")

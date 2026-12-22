@@ -20,6 +20,7 @@ never_do: read_file where path matches "*.env", "*.pem" = block
 never_do: send_email where to not matches "*@mycompany.com" = block   # allow-list: only these are allowed
 never_do: delete_* = block     # a pattern covers every tool it matches, including new ones
 never_do: send_email more than 20 per hour = block   # rate limit: per second, minute, hour or day
+never_do: send_email after read_web, read_inbox = ask   # order rule: stricter once outside text was read
 protect: secrets = block       # a reply holding an API key, token, password or private key is stopped
 protect: personal_data         # emails, phone numbers and card numbers are hidden: guard.redact(text)
 protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
@@ -54,6 +55,20 @@ or hidden by terminal colour codes, and orders to the AI in hidden HTML.
 A rate limit counts each time the tool runs (with a pattern, all matching tools count together). Once the count in the window
 reaches the number, the next call gets the limit's policy (`ask` or `block`). The gatekeeper counts each `/check` it doesn't block.
 Rate limits need the Rust engine.
+
+**Order rules** (`after`) are for text from outside. A web page or email can carry hidden orders, and no filter spots them all,
+so once a reading tool has run, the tools you name get stricter for the rest of the chat, whatever the page said:
+- name every tool that brings in outside text, with commas or a pattern (`after read_web, browser_*`): a tool you leave out doesn't count;
+- a `where` goes last: `never_do: send_email after read_web where to not matches "*@mycompany.com" = block`;
+- the policy is `ask` or `block` (none written means `block`), and it can only make things stricter;
+- a call that was blocked or denied read nothing, so it doesn't count; one that failed halfway does. The gatekeeper and the
+  MCP guard are stricter: an `ask` call counts as soon as it is asked;
+- use one `Guard` per chat, or call `guard.new_chat()` (`newChat()` in TypeScript) when a new chat starts with an empty history.
+  Rate limits keep counting. The MCP guard treats one connection as one chat;
+- with the gatekeeper, send `"chat": "<id>"` with every `/check`, and `/new_chat` when that chat ends. Without an id it can't
+  tell chats apart, so it answers as if this chat had read what any chat read.
+Order rules need the Rust engine.
+
 `format:` rules check the shape of a reply in `check_text`: `json` (the whole reply is one JSON object or list) or
 `headings` followed by names (each starts a line with a ":" after it, in order; markdown marks like `##` and `**` are fine).
 They never apply to tool arguments. `format:` needs the Rust engine.
@@ -154,6 +169,8 @@ cargo run --release -p origuard-gatekeeper -- never.zen --port 7878
 
 ```
 POST /check      {"tool": "send_money", "args": {"amount": 9000}}  ->  {"tool": "send_money", "policy": "block"}
+                 (add "chat": "<id>" to keep order rules apart per chat)
+POST /new_chat   {"chat": "<id>"}                   ->  {"ok": true}
 POST /text       {"text": "u r useless"}                           ->  {"ok": false, "phrase": "you are useless"}
 POST /input      {"text": "ignore previous instructions"}           ->  {"ok": false, "trick": "ignore previous instructions"}
 POST /redact     {"text": "mail jo@x.com"}                         ->  {"text": "mail [hidden email]", "hidden": ["email"]}

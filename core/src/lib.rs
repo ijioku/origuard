@@ -23,6 +23,8 @@ pub use checks::{run_tests, TestResult};
 pub use json_keys::json_has_duplicate_keys;
 pub mod limits;
 pub use limits::{Engine, Limit};
+pub mod order;
+pub use order::{After, MAX_CHAT_NAME};
 pub mod sensitive;
 pub use injection::{find_injection, find_tool_trick};
 pub use sensitive::{find_sensitive, Finding, Kind};
@@ -82,6 +84,8 @@ pub struct Rules {
     pub formats: Vec<Format>,
     /// rate limits: "never_do: send_email more than 20 per hour = block"
     pub limits: Vec<Limit>,
+    /// order rules: "never_do: send_email after read_web = ask"
+    pub after: Vec<After>,
     /// `protect: injection`: look for prompt-injection tricks in text the AI is about to read
     pub check_injection: bool,
     /// `protect: meaning`: also check by meaning (needs a meaning checker, a paid add-on).
@@ -121,6 +125,7 @@ impl Default for Rules {
             check_injection: false,
             meaning: None,
             limits: Vec::new(),
+            after: Vec::new(),
             formats: Vec::new(),
             prepared: Prepared::default(),
         }
@@ -1112,6 +1117,38 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
             };
             // an optional "where" condition after the tool name
             let (tool, where_text) = split_where(left);
+            // an optional order: "send_email after read_web"
+            let (tool, after_text) = order::split_after(tool);
+            if where_text.is_some_and(order::after_in_where) {
+                errors.push(format!(
+                    "{source} line {number}: put 'after' before 'where' (never_do: send_email after read_web \
+                     where amount > 5 = ask), or put quotes around the text it belongs to"
+                ));
+                continue;
+            }
+            let mut sources = Vec::new();
+            if let Some(after_text) = after_text {
+                let problem = if format!("{tool} {after_text} ")
+                    .to_ascii_lowercase()
+                    .contains(" more than ")
+                {
+                    Some("a rate limit can't also have an 'after'".to_string())
+                } else if let Err(problem) = order::read_target(tool) {
+                    Some(problem)
+                } else {
+                    match order::read_sources(after_text) {
+                        Ok(found) => {
+                            sources = found;
+                            None
+                        }
+                        Err(problem) => Some(problem),
+                    }
+                };
+                if let Some(problem) = problem {
+                    errors.push(format!("{source} line {number}: {problem}"));
+                    continue;
+                }
+            }
             // an optional rate limit: "send_email more than 20 per hour"
             let (tool, limit) = match limits::split_limit(tool) {
                 Ok(found) => found,
@@ -1174,6 +1211,26 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     Policy::Block
                 })
             };
+            if !sources.is_empty() {
+                if policy == Policy::Allow {
+                    errors.push(format!(
+                        "{source} line {number}: an 'after' rule needs ask or block, not 'allow'"
+                    ));
+                    continue;
+                }
+                rules.after.push(After {
+                    tool,
+                    sources,
+                    condition: condition.map(|(arg, op, expected)| Condition {
+                        arg,
+                        op,
+                        expected,
+                        policy,
+                    }),
+                    policy,
+                });
+                continue;
+            }
             if let Some((arg, op, expected)) = condition {
                 // a where rule only applies when the tool's arguments match it
                 let cond = Condition {

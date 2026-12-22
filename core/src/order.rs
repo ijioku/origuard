@@ -1,0 +1,193 @@
+//! Order rules: `never_do: send_email after read_web = ask`.
+//!
+//! Text from outside (a web page, an inbox) can carry hidden orders. Once such a tool has run in a chat,
+//! the tools named before "after" get stricter for the rest of that chat. The AI can't undo it: only the
+//! app can, by starting a new chat.
+
+use crate::{clean_name, destroy_family_match, is_pattern, wildcard_match, Condition, Policy};
+use std::collections::HashMap;
+
+/// One order rule: once any of `sources` has run, `tool` gets at least `policy`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct After {
+    pub tool: String,
+    pub sources: Vec<String>,
+    /// an optional "where" on the arguments of `tool`
+    pub condition: Option<Condition>,
+    pub policy: Policy,
+}
+
+/// True if a tool name fits the name in a rule. "readweb" also fits "read_web": a near miss here
+/// would switch the rule off without anyone noticing, and a match only ever makes things stricter.
+fn fits(name: &str, rule: &str) -> bool {
+    if is_pattern(rule) {
+        return wildcard_match(name, rule) || destroy_family_match(name, rule);
+    }
+    name == rule || name.replace('_', "") == rule.replace('_', "")
+}
+
+impl After {
+    /// True if running this tool switches the rule on.
+    pub(crate) fn starts_with(&self, name: &str) -> bool {
+        self.sources.iter().any(|s| fits(name, s))
+    }
+
+    /// True if the rule is about this call. Without arguments, a rule with a "where" is skipped,
+    /// the same as every other "where" rule.
+    pub(crate) fn covers<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        name: &str,
+        args: Option<&[(K, V)]>,
+    ) -> bool {
+        fits(name, &self.tool)
+            && match (&self.condition, args) {
+                (None, _) => true,
+                (Some(cond), Some(args)) => cond.matches(args),
+                (Some(_), None) => false,
+            }
+    }
+}
+
+const HELP: &str =
+    "write an order rule like: never_do: send_email after read_web, read_inbox = ask";
+
+/// Split "send_email after read_web, read_inbox" into ("send_email", Some("read_web, read_inbox")).
+/// A tool that is just called "after" is left alone.
+pub(crate) fn split_after(left: &str) -> (&str, Option<&str>) {
+    let mut words = 0;
+    let mut found = None;
+    for word in left.split_whitespace() {
+        words += 1;
+        if found.is_none() && word.eq_ignore_ascii_case("after") {
+            // where this word sits in the text
+            found = Some(word.as_ptr() as usize - left.as_ptr() as usize);
+        }
+    }
+    match found {
+        Some(at) if words > 1 => (&left[..at], Some(&left[at + "after".len()..])),
+        _ => (left, None),
+    }
+}
+
+/// True if a "where" condition has an "after" with more behind it: it was written in the wrong place,
+/// and would otherwise quietly become part of the value. Text inside closed quotes doesn't count.
+pub(crate) fn after_in_where(expr: &str) -> bool {
+    let mut plain = String::new();
+    let mut rest = expr;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match rest.find(c) {
+            Some(end) if c == '"' || c == '\'' => {
+                plain.push_str(" \"\" ");
+                rest = &rest[end + 1..];
+            }
+            _ => plain.push(c),
+        }
+    }
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    words
+        .iter()
+        .rev()
+        .skip(1)
+        .any(|w| w.eq_ignore_ascii_case("after"))
+}
+
+/// The one tool name in front of "after".
+pub(crate) fn read_target(text: &str) -> Result<String, String> {
+    match read_sources(text) {
+        Ok(mut names) if names.len() == 1 => Ok(names.remove(0)),
+        _ => Err(format!(
+            "'after' needs exactly one tool name in front of it ({HELP})"
+        )),
+    }
+}
+
+/// Read the tool names behind "after". Anything that isn't plainly a list of names is an error,
+/// because a name that can never match would switch the rule off.
+pub(crate) fn read_sources(text: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for part in text.split(',') {
+        let odd_word = part
+            .split_whitespace()
+            .any(|w| ["and", "or", "after"].contains(&w.to_ascii_lowercase().as_str()));
+        if odd_word {
+            return Err(format!(
+                "put a comma between the tools after 'after' ({HELP})"
+            ));
+        }
+        let name = clean_name(part);
+        if name.is_empty() {
+            return Err(format!("'after' needs a tool name behind it ({HELP})"));
+        }
+        if name.contains(['"', '\'', '(', ')', '<', '>', '=', ':']) {
+            return Err(format!("'{name}' isn't a tool name ({HELP})"));
+        }
+        out.push(name);
+    }
+    Ok(out)
+}
+
+/// Most chats remembered one by one, and the longest chat name, so nobody can fill up the memory.
+const MAX_CHATS: usize = 100_000;
+pub const MAX_CHAT_NAME: usize = 200;
+
+/// Which order rules are switched on, per chat. One bit list per chat, in the order of the rules.
+#[derive(Debug, Default)]
+pub(crate) struct Seen {
+    /// chats that were given a name
+    chats: HashMap<String, Vec<bool>>,
+    /// uses with no chat name: we can't tell whose they were, so they count for every chat
+    everyone: Vec<bool>,
+}
+
+impl Seen {
+    pub(crate) fn new(rules: usize) -> Seen {
+        Seen {
+            chats: HashMap::new(),
+            everyone: vec![false; rules],
+        }
+    }
+
+    /// Is rule number `rule` switched on? A call with no chat name is checked against every chat.
+    pub(crate) fn is_on(&self, chat: Option<&str>, rule: usize) -> bool {
+        self.everyone[rule]
+            || match chat {
+                Some(chat) => self.chats.get(chat).is_some_and(|on| on[rule]),
+                None => self.chats.values().any(|on| on[rule]),
+            }
+    }
+
+    /// Switch on every rule this tool starts.
+    pub(crate) fn note(&mut self, chat: Option<&str>, name: &str, rules: &[After]) {
+        for (i, rule) in rules.iter().enumerate() {
+            if !rule.starts_with(name) {
+                continue;
+            }
+            match chat {
+                Some(chat)
+                    if chat.len() <= MAX_CHAT_NAME
+                        && (self.chats.len() < MAX_CHATS || self.chats.contains_key(chat)) =>
+                {
+                    self.chats
+                        .entry(chat.to_string())
+                        .or_insert_with(|| vec![false; rules.len()])[i] = true;
+                }
+                // no room to remember this chat: be strict with everyone rather than forget it
+                _ => self.everyone[i] = true,
+            }
+        }
+    }
+
+    /// Forget one chat, or (with no name) everything.
+    pub(crate) fn forget(&mut self, chat: Option<&str>) {
+        match chat {
+            Some(chat) => {
+                self.chats.remove(chat);
+            }
+            None => {
+                self.chats.clear();
+                self.everyone.fill(false);
+            }
+        }
+    }
+}
