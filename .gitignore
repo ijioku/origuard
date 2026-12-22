@@ -10,3 +10,6 @@ dist/
 target/
 origuard/_native*.so
 origuard/_native*.pyd
+
+# Private Python folder made by scripts/ci_test.sh
+.venv-ci/

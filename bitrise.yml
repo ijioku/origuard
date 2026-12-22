@@ -1,0 +1,23 @@
+# Backup Mac tests on Bitrise. Unused until Dozen signs up (see docs/CI-SETUP.md); it does nothing on GitHub.
+format_version: "13"                                  # Bitrise's config format
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git   # where Bitrise's ready-made steps come from
+
+meta:                                                 # machine settings
+  bitrise.io:                                         # for Bitrise's own machines
+    stack: osx-xcode-16.2.x                           # the Mac machine image
+    machine_type_id: g2.mac.medium                    # the Mac size the free plan offers
+
+trigger_map:                                          # when to run
+  - push_branch: main                                 # on pushes to main
+    workflow: mac-test                                # run the Mac tests
+  - pull_request_source_branch: "*"                   # on every pull request
+    workflow: mac-test                                # run the Mac tests
+
+workflows:                                            # the workflows this file defines
+  mac-test:                                           # one workflow: the Mac tests
+    steps:                                            # the steps, in order
+      - git-clone@8: {}                               # copy the OriGuard code onto the machine
+      - script@1:                                     # run a script
+          title: OriGuard tests                       # name on the results page
+          inputs:                                     # settings for that step
+            - content: bash scripts/ci_test.sh        # the shared test script

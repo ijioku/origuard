@@ -1,4 +1,4 @@
-# Azure Pipelines: a second free test service
+# Backup test services (Azure now, three more later)
 
 **Why:** GitHub sometimes has no free Mac machine, so the Mac test waits and nothing can merge. Azure Pipelines
 (by Microsoft) runs the same tests on its own Linux, Mac and Windows machines. Two bus routes to the same stop:
@@ -9,10 +9,14 @@ if one bus is late, the other still gets you there. Merges still wait until **ev
 Microsoft's reply can take a few days, and some people report waiting longer. Check Microsoft's current terms before
 relying on it. Never add a payment card: if a page asks for one, stop.
 
-The test steps are in `azure-pipelines.yml` at the top of the repo. They copy the `test` job in
+Dozen's choice (22 Dec): set up **Azure only for now**. The files for CircleCI, Codemagic and Bitrise are ready but
+unused until he signs up later (after his Orikey project is done). An unused file does nothing: GitHub ignores it and
+no check fails because of it.
+
+The Azure test steps are in `azure-pipelines.yml` at the top of the repo. They copy the `test` job in
 `.github/workflows/build.yml`. Keep the two in step when one changes.
 
-## Dozen's steps (about 10 minutes, then a wait for Microsoft)
+## Now: Azure Pipelines (about 10 minutes, then a wait for Microsoft)
 
 These need your own account, so only you can do them.
 
@@ -29,3 +33,16 @@ These need your own account, so only you can do them.
 
 - Each pull request then shows two sets of checks: GitHub's (`build`) and Azure's (`ijioku.origuard`).
 - A merge happens only when Linux, Windows, Mac and security all pass on at least one service, and nothing is red.
+
+## Later: the other three (only when Dozen wants them)
+
+Each one reads its file from the repo and runs `scripts/ci_test.sh` (the same tests) on a Mac. Free plans change,
+so check each one's current terms first, and never add a payment card.
+
+| Service | File | Free plan (as of Dec 2026, check again) | Your steps |
+|---|---|---|---|
+| CircleCI | `.circleci/config.yml` | Free plan has monthly credits that include some Mac time | Sign up with GitHub, **Projects > Set up** `origuard`, choose "use the existing config" |
+| Codemagic | `codemagic.yaml` | Personal plan: about 500 free Mac minutes a month | Sign up with GitHub, **Add application** `origuard`, pick "codemagic.yaml" |
+| Bitrise | `bitrise.yml` | Small free Hobby plan | Sign up with GitHub, **Add new app** `origuard`, choose "use the bitrise.yml in the repo" |
+
+Before Claude makes any of these a required check, it needs one green run on that service.
