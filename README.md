@@ -61,7 +61,8 @@ so once a reading tool has run, the tools you name get stricter for the rest of 
 - name every tool that brings in outside text, with commas or a pattern (`after read_web, browser_*`): a tool you leave out doesn't count;
 - a `where` goes last: `never_do: send_email after read_web where to not matches "*@mycompany.com" = block`;
 - the policy is `ask` or `block` (none written means `block`), and it can only make things stricter;
-- a call that was blocked or denied read nothing, so it doesn't count; one that failed halfway does;
+- a call that was blocked or denied read nothing, so it doesn't count; one that failed halfway does. The gatekeeper and the
+  MCP guard are stricter: an `ask` call counts as soon as it is asked;
 - use one `Guard` per chat, or call `guard.new_chat()` (`newChat()` in TypeScript) when a new chat starts with an empty history.
   Rate limits keep counting. The MCP guard treats one connection as one chat;
 - with the gatekeeper, send `"chat": "<id>"` with every `/check`, and `/new_chat` when that chat ends. Without an id it can't
@@ -211,6 +212,9 @@ In the app's MCP settings, put `origuard-mcp` in front of the server's usual com
 - Add `"--lock", "tools.json"` right after `"rules.zen"` to remember the tools between runs. The first run saves them.
   Later, a new or changed tool is held back until you look at it and delete that file. Keep the file somewhere the
   server can't write to.
+- Add `"--ask", "my-asker"` (also right after `"rules.zen"`) to ask a person about `ask` calls. The program gets the
+  call as one line of JSON and must print exactly `yes` within `--ask-timeout` seconds (default 300); anything else
+  is no. Without it, `ask` calls are stopped. OriGuard Pro's asker asks on Slack or on your phone.
 - The server receives the message exactly as OriGuard checked it, so tricks like a repeated `"method"` key can't
   show the guard one thing and the server another.
 - Requests the server sends to the app's AI ("sampling", "elicitation") are checked too: secrets are hidden,

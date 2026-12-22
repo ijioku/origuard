@@ -14,13 +14,22 @@
 //!     form), so a trick like a repeated "method" key can't show the guard one thing and the
 //!     server another;
 //!   - a tool call with no id (so no answer can go back) is dropped;
-//!   - a call the rules say to "ask" about is stopped, because this connection has no way to
-//!     reach a person yet.
+//!   - a call the rules say to "ask" about is stopped, unless an "asker" is set (`--ask <program>`):
+//!     then the asker is asked, and only a clear yes lets the call through. No answer, an error,
+//!     a crash or anything that isn't yes counts as no.
 
 use origuard_core as core;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+// to read the asker program's answer and send it the request
+use std::io::{Read, Write};
+// to run the asker program
+use std::process::{Command, Stdio};
+// to pass the asker's answer back from a helper thread
+use std::sync::mpsc;
 use std::sync::Mutex;
+// to wait for the asker, but never longer than its time limit
+use std::time::{Duration, Instant};
 
 mod tools;
 pub use tools::ToolBook;
@@ -92,8 +101,14 @@ pub fn read_line_capped<R: std::io::BufRead>(
     Ok(Some(Ok(String::from_utf8_lossy(&line).into_owned())))
 }
 
+/// Something that asks a person about an "ask" tool call: gets the tool's name and its arguments,
+/// gives back true only for a clear yes.
+pub type Asker = Box<dyn Fn(&str, &Value) -> bool + Send + Sync>;
+
 /// The guard: the rules, plus the tool calls that are waiting for the server's answer.
 pub struct Guard {
+    /// who to ask about "ask" calls; with none, they are stopped
+    asker: Option<Asker>,
     pub engine: core::Engine,
     /// id of each allowed tool call -> how many answers are still due for it
     waiting: Mutex<HashMap<String, u32>>,
@@ -138,10 +153,17 @@ impl Guard {
     /// A guard that compares the server's tools with a saved tool file (`--lock`).
     pub fn with_book(rules: core::Rules, book: ToolBook) -> Guard {
         Guard {
+            asker: None,
             book: Mutex::new(book),
             engine: core::Engine::new(rules),
             waiting: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Ask this asker about "ask" calls (for example a program from origuard-pro that asks on Slack).
+    pub fn with_asker(mut self, asker: Asker) -> Guard {
+        self.asker = Some(asker);
+        self
     }
 
     /// Check one line from the AI app.
@@ -214,6 +236,11 @@ impl Guard {
                 )),
             );
         };
+        // the arguments as the AI sent them, to show the person who is asked
+        let arguments = params
+            .and_then(|p| p.get("arguments"))
+            .cloned()
+            .unwrap_or(Value::Null);
         let pairs: Vec<(String, String)> = match params.and_then(|p| p.get("arguments")) {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), as_text(v))).collect(),
@@ -238,11 +265,31 @@ impl Guard {
             let why = format!("OriGuard blocked this call: '{name}' is held back ({why}).");
             return (None, Some(stopped_result(&id, &why)));
         }
-        // decided and counted in one step, so calls arriving together can't all slip under a rate limit
-        match self
+        // decided and counted in one step, so calls arriving together can't all slip under a rate limit;
+        // "ask" calls are counted too, even if the person says no (stricter, never looser)
+        let policy = self
             .engine
-            .take(&tool, Some(&pairs), |p| p == core::Policy::Allow)
-        {
+            .take(&tool, Some(&pairs), |p| p != core::Policy::Block);
+        // an "ask" call goes through only if the asker clearly says yes
+        let policy = match (policy, &self.asker) {
+            (core::Policy::Ask, Some(ask)) => {
+                // a crash inside the asker counts as no
+                let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask(&name, &arguments)))
+                    .unwrap_or(false);
+                if yes {
+                    eprintln!("[ORIGUARD] a person approved {name}");
+                    core::Policy::Allow
+                } else {
+                    eprintln!("[ORIGUARD] stopped {name} (the person said no or didn't answer)");
+                    let why = format!(
+                        "OriGuard stopped this call: '{name}' needs a person's OK, and they said no or didn't answer in time."
+                    );
+                    return (None, Some(stopped_result(&id, &why)));
+                }
+            }
+            (other, _) => other,
+        };
+        match policy {
             core::Policy::Block => {
                 eprintln!("[ORIGUARD] blocked {name}");
                 let why =
@@ -441,4 +488,82 @@ fn clean_strings(value: &mut Value, f: &mut dyn FnMut(&mut String)) {
             .for_each(|(_, v)| clean_strings(v, f)),
         _ => {}
     }
+}
+
+/// Longest answer read from an asker program: "yes" plus a line ending fits; anything longer is not a yes.
+const ASKER_ANSWER_MAX: u64 = 16;
+
+/// An asker that runs a program (no shell) for each "ask" call. The program gets one line of JSON on its
+/// input, {"tool": "...", "arguments": {...}}, and must print exactly `yes` and end with exit code 0 within
+/// `timeout` for the call to go through. Anything else (no, an error, a crash, silence, extra words) is no.
+pub fn command_asker(program: std::path::PathBuf, timeout: Duration) -> Asker {
+    Box::new(move |tool, arguments| run_asker(&program, timeout, tool, arguments))
+}
+
+/// Run the asker program once; true only for a clear yes in time.
+fn run_asker(program: &std::path::Path, timeout: Duration, tool: &str, arguments: &Value) -> bool {
+    // the request, as one line of JSON
+    let request = json!({ "tool": tool, "arguments": arguments }).to_string();
+    // start the program with its input and output connected to us; its messages go to our error output
+    let mut child = match Command::new(program)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("[ORIGUARD] cannot start the asker {}: {e}", program.display());
+            return false;
+        }
+    };
+    // send the request from a helper thread, so a program that never reads can't freeze the guard
+    if let Some(mut input) = child.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = input.write_all(request.as_bytes());
+            let _ = input.write_all(b"\n");
+        });
+    }
+    // read a few bytes of the answer from another helper thread
+    let (sent, answer) = mpsc::channel();
+    if let Some(output) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = output.take(ASKER_ANSWER_MAX + 1).read_to_end(&mut bytes);
+            let _ = sent.send(bytes);
+        });
+    }
+    // wait for the program to finish, but never past the time limit
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            // it finished: only a clean exit can be a yes
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return false;
+                }
+                break;
+            }
+            // still running: out of time means no, and the program is stopped
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    eprintln!("[ORIGUARD] the asker took too long; counted as no");
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // can't even tell: no
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+    // the answer must arrive soon after the program ends (a program that left a helper running can't stall us)
+    let bytes = answer.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    // exactly "yes", with or without one line ending
+    matches!(bytes.as_slice(), b"yes" | b"yes\n" | b"yes\r\n")
 }

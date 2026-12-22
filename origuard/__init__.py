@@ -1170,7 +1170,8 @@ class Guard:
                     warnings.warn("on_ask is async: use 'await guard.acall(...)' or wrap async tools; "
                                   f"'{name}' was denied", RuntimeWarning, stacklevel=2)
                     answer = False
-                approved = bool(answer)
+                # only a real True is a yes: "no", 1 or any other truthy thing is not
+                approved = answer is True
             except Exception:
                 approved = False
             # a no (or anything that is not yes) stops the tool
@@ -1197,7 +1198,8 @@ class Guard:
                 answer = self.on_ask(name, kwargs)
                 if inspect.isawaitable(answer):
                     answer = await answer
-                approved = bool(answer)
+                # only a real True is a yes: "no", 1 or any other truthy thing is not
+                approved = answer is True
             except Exception:
                 approved = False
             if not approved:
