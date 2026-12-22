@@ -44,9 +44,15 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Since Dec 22 it also checks the server's tool list (`mcp/src/tools.rs`): tricks in descriptions, names and inputs,
      and tools that change; `--lock tools.json` remembers tools between runs. 144 tools from 10 real servers: none
      taken off by mistake.
-     Tested against the real `@modelcontextprotocol/server-filesystem` server. Next: ask a person for `ask` calls
-     (paid extra: Slack or phone approvals).
-   - Red team: `python tests/test_red_team.py --report`. 194 attacks, 188 stopped (round 4 on Dec 22 added 28 tricks a person
+     Tested against the real `@modelcontextprotocol/server-filesystem` server.
+     Since Dec 22, `--ask <program>` asks a person about `ask` calls: the program gets the call as one line of JSON
+     and must print exactly `yes` and exit 0 within `--ask-timeout` seconds (default 300). Anything else is no.
+     Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
+     `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
+     Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Red team: `python tests/test_red_team.py --report`. 200 attacks, 194 stopped (round 5 on Dec 22 added 6 approval
+     tricks, all stopped: an approval function that answers "no", 1 or a fake-true object no longer counts as yes;
+     only a real True does. Round 4 on Dec 22 added 28 tricks a person
      can't see: smuggled emoji bytes, terminal codes, hidden HTML; 26 stopped. The other 2 are a polite order and a plain
      link carrying data. Round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
      NATO spelling, Morse code, %-encoded keys, full-width @). The 4 older gaps need a model that

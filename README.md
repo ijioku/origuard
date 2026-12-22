@@ -195,6 +195,9 @@ In the app's MCP settings, put `origuard-mcp` in front of the server's usual com
 - Add `"--lock", "tools.json"` right after `"rules.zen"` to remember the tools between runs. The first run saves them.
   Later, a new or changed tool is held back until you look at it and delete that file. Keep the file somewhere the
   server can't write to.
+- Add `"--ask", "my-asker"` (also right after `"rules.zen"`) to ask a person about `ask` calls. The program gets the
+  call as one line of JSON and must print exactly `yes` within `--ask-timeout` seconds (default 300); anything else
+  is no. Without it, `ask` calls are stopped. OriGuard Pro's asker asks on Slack or on your phone.
 - The server receives the message exactly as OriGuard checked it, so tricks like a repeated `"method"` key can't
   show the guard one thing and the server another.
 - Requests the server sends to the app's AI ("sampling", "elicitation") are checked too: secrets are hidden,
