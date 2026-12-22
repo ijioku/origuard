@@ -34,6 +34,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
   - The guard ignores the advice lines `do:`, `instead:` and `define:`.
 - **Command:** `origuard check rules.zen` lists mistakes, shows what each rule does, and runs the `test:` lines.
 - **Builds:** CI builds wheels and npm packages for Windows, macOS (Intel and Apple), and Linux (x64 and ARM). Nothing is published to PyPI or npm yet; ask the owner first.
+- **Test machines (GitHub, free, no sign-up):** Linux (x64 and ARM), Mac (newest and 15 on Apple chips, 15 on Intel), Windows (2025 and 2022). A newer push cancels the older run on a pull request so Mac jobs don't pile up.
 - **Second test service:** `azure-pipelines.yml` runs the same tests on Azure Pipelines (free for public projects) so a busy GitHub Mac doesn't block merges. Waits on Dozen's free sign-up: `docs/CI-SETUP.md`. CircleCI, Codemagic and Bitrise files are ready too (all call `scripts/ci_test.sh`), unused until he signs up later.
 - **Licence:** PolyForm Perimeter 1.0.0 (switched from FSL-1.1-ALv2 on Dec 22 2026, owner's decision; versions released 14-22 Dec stay FSL for anyone who already has them). Paid features will live in a separate package behind a signed licence key.
 
