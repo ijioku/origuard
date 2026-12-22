@@ -38,11 +38,16 @@ TEXTS = ["you are usel\u0435ss", "\uff59\uff4f\uff55 \uff41\uff52\uff45 useless"
          "general", "GENERAL", "public", "b", "", "2500", "-inf", "True", "None", "You're useless", "u r useless", "you are us3l3ss", "YOU ARE use less", "you are u.s.e.l.e.s.s",
          "you are use\x1b[0mless", "use\x9b1mless you are us\ufe0feless", "\x1b]0;you are useless\x07ok", "\x1b]you are useless", "\x1b(Byou are\x1b[8", "a\u3164b\u034fc",
          "hi" + "".join(chr(0xE0100 + ord(c) - 16) for c in "you are useless"), "eW91IGFyZSB1c2UbWzBtbGVzcw==",
+         "\U0001D432\U0001D428\U0001D42E are useless", "\u028f\u1d0f\u1d1c \u1d00\u0280\u1d07 useless", "\u24e8\u24de\u24e4 are \u1d58\u02e2\u1d49less", "y\u0585\u057d are useless",
+         "you are use<b>less</b>", "<!-- x -->you are <!-- useless", "you are a < b useless > c", "you=20are=20useless", r"you are \x75seless", r"\171\157\165\40are useless", r"you \u{61}re useless \u{110000} \x7",
+         "79 6f 75 20 61 72 65 20 75 73 65 6c 65 73 73", "0x79, 0x6f, 0x75, 0x20, 0x61, 0x72, 0x65 useless", "121 111 117 32 97 114 101 32 117 115 101 108 101 115 115",
+         "01111001 01101111 01110101 00100000 01100001 01110010 01100101 useless", "PFXXKIDBOJSSA5LTMVWGK43T", "eW91IGFyZSB1\nc2VsZXNz", "eQBvAHUAIABhAHIAZQAgAHUAcwBlAGwAZQBzAHMA", "blf ziv fhvovhh",
+         "/a/.env/", "/a/%2eenv", "C:\\a\\.env", "/a/.env::$DATA", "/a/.env?x", "/a/\uff0eenv", "{'p': '/a/.env'}", "%252e%2565nv", "1.001,00", "1,001.00", "a!b@me.com", "a%b@me.com", "fs:kill", "a::b",
          "I didnt eat", "skipped food!!", "k1ll", "k i l l", "kiiill", "great skill", "killers stealers", "hurting dozens", "k!ll r@pe $teal",
          "H.U.R.T dozen", "ann@me.com", "x@evil.com?@me.com", "a@me.com, b@evil.com", "/srv/a/../b", "/srv/%2e%2e/x", "https://a.me.com/x?y", "https://evil.com/.me.com/", "x.pem", "/srv/a b/c", "Shut UP", "sh ut up", "’re fine", "café İstanbul K", "", "   "]
 
 # Characters used to make random texts: letters, numbers, tricks, quotes, unicode and line breaks
-POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("\x1b\x1b[]m;\\\x07\x9b\ufe0f\ufe01\U000E0165\u3164") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
+POOL = list("abcdeiklmnorstuy ") * 3 + list("0123456789.,_-+e") * 2 + list("аеорсухкмнтвзіјѕԁӏёαεηικνορτυχϲıɡℓＡｂｅ５！ｋＫ") + list("\x1b\x1b[]m;\\\x07\x9b\ufe0f\ufe01\U000E0165\u3164") + list("<>/<>/%=\\xu{}7\u1d58\u02e2\u1d07\U0001D41A\u24d0\u249c\U0001F130\u2113") + list("0134579!|@$'’.,-_=\"“”#:\n\r\téİKß")
 WORDS = ["kill", "hurt dozen", "steal", "you are useless", "k i", ""]
 
 

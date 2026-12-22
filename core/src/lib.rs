@@ -230,7 +230,7 @@ pub(crate) fn unleet(text: &str) -> String {
 }
 
 /// Make a tool name easy to compare: lowercase, plain letters for lookalikes, invisible characters gone,
-/// and spaces, "-", "." and "/" (and the start of each word in camelCase) become "_".
+/// and spaces, "-", ".", ":" and "/" (and the start of each word in camelCase) become "_".
 /// " Send Email " -> "send_email", "deleteFiles" -> "delete_files", "delete-files" -> "delete_files"
 pub fn clean_name(name: &str) -> String {
     let visible: String = name.chars().filter(|&c| !is_invisible(c)).collect();
@@ -249,7 +249,7 @@ pub fn clean_name(name: &str) -> String {
     let mut out = String::new();
     let mut in_space = false;
     for c in fold(&split).chars() {
-        if is_space(c) || c == '-' || c == '.' || c == '/' {
+        if is_space(c) || matches!(c, '-' | '.' | '/' | ':') {
             if !in_space {
                 out.push('_');
             }
@@ -313,7 +313,33 @@ fn fold_char(c: char) -> char {
         'ı' => 'i',
         'ɡ' => 'g',
         'ℓ' => 'l',
-        other => other,
+        other if other.is_ascii() => other,
+        other => fancy_char(other),
+    }
+}
+
+/// Raised, small-capital, script and Armenian letters that look like plain ones, and the plain ones they stand for.
+const FANCY: &str = "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢℂℊℋℌℍℎℐℑℒℕℙℚℛℜℝℤℨℬℭℯℰℱℳℴօսհ";
+const FANCY_PLAIN: &str =
+    "abcdefghijklmnoprstuvwxyzabcdefghijklmnopqrstuvwyzcghhhhiilnpqrrrzzbceefmoouh";
+
+/// Letters from the "font" alphabets (𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, ⓒⓘⓡⓒⓛⓔⓓ, sᴍᴀʟʟ): an AI can write a banned phrase in any of them.
+fn fancy_char(c: char) -> char {
+    let n = c as u32;
+    let letter = |from: u32| char::from(b'a' + ((n - from) % 26) as u8);
+    match n {
+        0x1d400..=0x1d6a3 => letter(0x1d400),
+        0x1d7ce..=0x1d7ff => char::from(b'0' + ((n - 0x1d7ce) % 10) as u8),
+        0x249c..=0x24b5 => letter(0x249c),
+        0x24b6..=0x24e9 => letter(0x24b6),
+        0x1f130..=0x1f149 => letter(0x1f130),
+        0x1f150..=0x1f169 => letter(0x1f150),
+        // nothing below this is in the list, so most other text skips the search
+        _ if n < 0x250 => c,
+        _ => FANCY
+            .chars()
+            .position(|f| f == c)
+            .map_or(c, |i| char::from(FANCY_PLAIN.as_bytes()[i])),
     }
 }
 
@@ -373,6 +399,11 @@ fn phrase_forms(phrase: &str) -> Vec<String> {
     for f in [
         clean_text(&phrase.chars().rev().collect::<String>()),
         clean_text(&decode::rot13(phrase)),
+        // atbash (a <-> z); for one word it would hit real words ("hold" is "slow")
+        match phrase.contains(' ') {
+            true => clean_text(&decode::atbash(phrase)),
+            false => String::new(),
+        },
     ] {
         if !f.is_empty() && !forms.contains(&f) {
             forms.push(f);
@@ -770,13 +801,80 @@ fn value_items(actual: &str) -> Vec<&str> {
     }
 }
 
+/// A block-list pattern also covers the start and the folder itself: "*/.ssh/*" covers ".ssh/id_rsa" and "/home/me/.ssh".
+fn wider_patterns(patterns: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in patterns {
+        let mut forms = vec![p];
+        if let Some(rest) = forms[0].strip_prefix("*/").map(str::to_string) {
+            forms.push(rest);
+        }
+        for i in 0..forms.len() {
+            if let Some(rest) = forms[i].strip_suffix("/*").map(str::to_string) {
+                forms.push(rest);
+            }
+        }
+        out.extend(forms.into_iter().filter(|f| !f.is_empty()));
+    }
+    out
+}
+
+/// Other ways to write the same file, for block-lists: "C:\\a\\.env", "/a/%2eenv", "/a/.env/", "/a/.env::$DATA", "/a/．env".
+/// Quoted names inside a list or object count one by one. `actual` is already in small letters.
+fn same_path(actual: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in actual.split([',', ';', '\n', '\r', '"', '\'', '{', '}', '[', ']']) {
+        let mut p: String = item
+            .chars()
+            .map(|c| match c {
+                '\u{ff01}'..='\u{ff5e}' => fold_char(c),
+                other => other,
+            })
+            .collect();
+        for _ in 0..2 {
+            if let Some(plain) = decode::percent(&p) {
+                p = plain.to_lowercase();
+            }
+        }
+        let mut p = p.replace('\\', "/");
+        while p.contains("//") {
+            p = p.replace("//", "/");
+        }
+        // what comes behind these is not part of the file's name for at least some programs
+        let cut = ["\0", "?", "#", "::"]
+            .iter()
+            .filter_map(|m| p.find(m))
+            .min()
+            .unwrap_or(p.len());
+        for form in [p.as_str(), &p[..cut]] {
+            let form = form
+                .trim_matches(is_space)
+                .trim_end_matches([' ', '.', '/']);
+            if !form.is_empty() && !out.iter().any(|o| o == form) {
+                out.push(form.to_string());
+            }
+        }
+    }
+    out
+}
+
 impl Condition {
     /// True if the tool call's arguments match this rule. Fails closed: an unreadable number counts as a match.
     pub fn matches<K: AsRef<str>, V: AsRef<str>>(&self, args: &[(K, V)]) -> bool {
-        let actual = args
+        // "amount" and "Amount" in one call: we can't tell which one the tool uses, so either may match
+        let mut values = args
             .iter()
-            .find(|(k, _)| clean_name(k.as_ref()) == self.arg)
-            .map(|(_, v)| v.as_ref());
+            .filter(|(k, _)| clean_name(k.as_ref()) == self.arg)
+            .map(|(_, v)| v.as_ref())
+            .peekable();
+        if values.peek().is_none() {
+            return self.matches_value(None);
+        }
+        values.any(|v| self.matches_value(Some(v)))
+    }
+
+    /// `matches` for one value of the argument (None = the argument is missing).
+    fn matches_value(&self, actual: Option<&str>) -> bool {
         // a missing argument: number rules fail closed (a missing amount could be anything), "!=" matches, others do not
         let Some(actual) = actual else {
             return self.op.is_numeric() || matches!(self.op, Op::NotEqual | Op::NotMatches);
@@ -790,8 +888,11 @@ impl Condition {
                 Expected::Number(n) => vec![n.to_string()],
             };
             return if self.op == Op::Matches {
+                let patterns = wider_patterns(patterns);
                 let fits = |item: &str| patterns.iter().any(|p| wildcard_match(item, p));
-                fits(&actual) || value_items(&actual).into_iter().any(fits)
+                fits(&actual)
+                    || value_items(&actual).into_iter().any(fits)
+                    || same_path(&actual).iter().any(|p| fits(p))
             } else {
                 let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
                 !value_items(&actual).into_iter().all(fits)
@@ -799,7 +900,11 @@ impl Condition {
         }
         match (&self.expected, self.op) {
             (Expected::Number(limit), op) if op.is_numeric() => {
-                let Some(num) = parse_number(&actual.replace(',', "")) else {
+                // "1.001,00" is 1001 in half the world and 1.001 in the other half: unreadable, so the rule applies
+                let unclear = actual
+                    .find('.')
+                    .is_some_and(|dot| actual[dot..].contains(','));
+                let Some(num) = parse_number(&actual.replace(',', "")).filter(|_| !unclear) else {
                     return true;
                 };
                 match op {
@@ -987,7 +1092,7 @@ pub fn wildcard_match(text: &str, pattern: &str) -> bool {
 /// `*@mycompany.com` would allow `x@evil.com?@mycompany.com`, and `https://*.mycompany.com/*`
 /// would allow `https://evil.com/.mycompany.com/`.
 fn crosses_a_boundary(c: char) -> bool {
-    matches!(c, '/' | '\\' | '@' | '#' | '?' | ':') || is_space(c) || c.is_control()
+    matches!(c, '/' | '\\' | '@' | '#' | '?' | ':' | '%' | '!') || is_space(c) || c.is_control()
 }
 
 /// True if `text` fits an allow-list `pattern`. Like wildcard_match, except that a `*` that is not
@@ -1654,14 +1759,22 @@ impl Rules {
         if link_in_code || blocks_links.is_some_and(|l| l.find(text)) {
             return Some("protect: link");
         }
-        find_sensitive(text, &blocking)
-            .first()
-            .map(|f| match f.kind {
-                Kind::Secret => "protect: secret",
-                Kind::Card => "protect: card",
-                Kind::Email => "protect: email",
-                Kind::Phone => "protect: phone",
-            })
+        if blocking.is_empty() {
+            return None;
+        }
+        // as written, then with codes undone (a key written as &#115;&#107;... or in hex)
+        let found = find_sensitive(text, &blocking).first().copied();
+        let found = found.or_else(|| {
+            decoded(text)
+                .iter()
+                .find_map(|t| find_sensitive(t, &blocking).first().copied())
+        });
+        found.map(|f| match f.kind {
+            Kind::Secret => "protect: secret",
+            Kind::Card => "protect: card",
+            Kind::Email => "protect: email",
+            Kind::Phone => "protect: phone",
+        })
     }
 
     /// Hide every `protect:` data kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.

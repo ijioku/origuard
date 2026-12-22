@@ -35,7 +35,7 @@ format: headings Summary, Answer   # ...or unless each heading starts a line, in
 **Allow-lists** are the safest kind of rule: instead of listing what's bad, list what's allowed and block the rest.
 Use `default = block` with `= allow` lines for tools, and `not matches "a", "b"` for values. With `not matches`:
 - a value with several items (`a@x.com, b@y.com`, a JSON list, `;` or new lines) passes only if every item is on the list;
-- a `*` in the middle of a pattern stays inside one part (it never stands for `/ \ @ # ? :` or spaces), so
+- a `*` in the middle of a pattern stays inside one part (it never stands for `/ \ @ # ? : % !` or spaces), so
   `*@mycompany.com` can't be fooled by `x@evil.com?@mycompany.com`; a `*` at the end may cover sub-folders;
 - a `..` path step (also written `%2e%2e`) never fits, so `/srv/app/*` can't reach `/srv/app/../etc/passwd`;
 - a missing argument counts as not on the list, so the call is blocked.

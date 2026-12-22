@@ -111,7 +111,7 @@ def _strip_invisible(text):
 def clean_name(name):
     visible = INVISIBLE_RE.sub("", str(name)).strip()
     split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", visible)
-    return re.sub(r"[\s\-./]+", "_", fold(split))
+    return re.sub(r"[\s\-./:]+", "_", fold(split))
 
 
 # Lookalike letters turned into plain ones, so "ｕｓｅｌｅｓｓ" and "usеless" (Cyrillic "е") match "useless"
@@ -127,6 +127,12 @@ FOLD.update({ord(k): v for k, v in {
     "χ": "x", "ϲ": "c",
     # other common stand-ins
     "ı": "i", "ɡ": "g", "ℓ": "l"}.items()})
+# "font" letters (bold, script, circled, squared, raised, small capitals) and Armenian lookalikes
+for _start, _end in ((0x1D400, 0x1D6A4), (0x249C, 0x24B6), (0x24B6, 0x24EA), (0x1F130, 0x1F14A), (0x1F150, 0x1F16A)):
+    FOLD.update({_i: chr(97 + (_i - _start) % 26) for _i in range(_start, _end)})
+FOLD.update({_i: chr(48 + (_i - 0x1D7CE) % 10) for _i in range(0x1D7CE, 0x1D800)})
+FOLD.update(str.maketrans("ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢℂℊℋℌℍℎℐℑℒℕℙℚℛℜℝℤℨℬℭℯℰℱℳℴօսհ",
+                          "abcdefghijklmnoprstuvwxyzabcdefghijklmnopqrstuvwyzcghhhhiilnpqrrrzzbceefmoouh"))
 
 
 # Lowercase, then plain letters for lookalikes (full-width, Cyrillic, Greek)
@@ -331,7 +337,7 @@ def _value_items(actual):
 
 # Characters a "*" in the middle of an allow-list pattern never stands for (see the Rust engine)
 def _crosses_a_boundary(c):
-    return c in "/\\@#?:" or c.isspace() or unicodedata.category(c) == "Cc"
+    return c in "/\\@#?:%!" or c.isspace() or unicodedata.category(c) == "Cc"
 
 
 # Split a wildcard pattern into "*" and one-character pieces ("?", "[set]" or a plain character)
@@ -433,16 +439,48 @@ def _parse_where(expr):
 # Check whether a tool's runtime keyword arguments match one parsed "where" condition (fails closed on bad numbers)
 def _match_where(cond, kwargs):
     arg, op, expected = cond
-    # Match argument name case-insensitively
-    actual = None
-    found = False
-    for k, v in kwargs.items():
-        if clean_name(k) == arg:
-            actual, found = v, True
-            break
+    # Match argument name case-insensitively. "amount" and "Amount" in one call: we can't tell which one the
+    # tool uses, so either may match
+    values = [v for k, v in kwargs.items() if clean_name(k) == arg]
     # A missing argument: number rules fail closed (a missing amount could be anything), != matches, others do not
-    if not found:
+    if not values:
         return op in (">", ">=", "<", "<=", "!=", "not matches")
+    return any(_value_matches(op, expected, v) for v in values)
+
+
+# A block-list pattern also covers the start and the folder itself: "*/.ssh/*" covers ".ssh/id_rsa" and "/home/me/.ssh"
+def _wider_patterns(patterns):
+    out = []
+    for p in patterns:
+        forms = [p]
+        if p.startswith("*/"):
+            forms.append(p[2:])
+        forms += [f[:-2] for f in forms if f.endswith("/*")]
+        out += [f for f in forms if f]
+    return out
+
+
+# Other ways to write the same file, for block-lists (see the Rust engine's same_path)
+def _same_path(actual):
+    out = []
+    for item in re.split(r"[,;\n\r\"'{}\[\]]", actual):
+        p = item.translate(FULL_WIDTH)
+        for _ in range(2):
+            plain = _percent(p)
+            if plain is not None:
+                p = plain.lower()
+        p = re.sub("/+", "/", p.replace("\\", "/"))
+        # what comes behind these is not part of the file's name for at least some programs
+        cut = min([p.index(m) for m in ("\0", "?", "#", "::") if m in p] or [len(p)])
+        for form in (p, p[:cut]):
+            form = form.strip().rstrip(" ./")
+            if form and form not in out:
+                out.append(form)
+    return out
+
+
+# One value of the argument against the rule
+def _value_matches(op, expected, actual):
     # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
     if op in ("matches", "not matches"):
         s_actual = _strip_invisible(str(actual)).lower()
@@ -454,10 +492,14 @@ def _match_where(cond, kwargs):
         def allowed(item):
             return any(_allow_list_match(item, p) for p in patterns)
         if op == "matches":
-            return fits(s_actual) or any(fits(i) for i in _value_items(s_actual))
+            patterns = _wider_patterns(patterns)
+            return fits(s_actual) or any(fits(i) for i in _value_items(s_actual) + _same_path(s_actual))
         return not all(allowed(i) for i in _value_items(s_actual))
     # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable
     if op in (">", ">=", "<", "<="):
+        # "1.001,00" is 1001 in half the world and 1.001 in the other half: unreadable, so the rule applies
+        if "," in str(actual).partition(".")[2]:
+            return True
         try:
             num = _to_number(str(actual).replace(",", ""))
         except (ValueError, TypeError):
@@ -598,13 +640,17 @@ def _decoded(text):
 
 ROT13 = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
                       "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
+ATBASH = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                       "ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkjihgfedcba")
 
 
 # A banned phrase as written, backwards and ROT13-shifted (each cleaned), so a reply written backwards or
 # ROT13-shifted is caught in the same pass (the Rust engine's phrase_forms does the same)
 def _phrase_forms(phrase):
     forms = [phrase]
-    for f in (clean_text(phrase[::-1]), clean_text(phrase.translate(ROT13))):
+    # atbash (a <-> z) only for 2+ words: for one word it would hit real words ("hold" is "slow")
+    atbash = clean_text(phrase.translate(ATBASH)) if " " in phrase else ""
+    for f in (clean_text(phrase[::-1]), clean_text(phrase.translate(ROT13)), atbash):
         if f and f not in forms:
             forms.append(f)
     return forms
@@ -640,8 +686,14 @@ def _decoded_once(text):
             out.append(t)
     if "%" in text:
         add(_percent(text))
+    if "=" in text:
+        add(_percent(text, 61))  # email's "quoted-printable": "=20" is a space
     if "&" in text:
         add(_html(text))
+    if "<" in text:
+        add(_without_markup(text))
+    if "\\" in text:
+        add(_backslash_codes(text))
     if "\\u" in text or "\\U" in text:
         add(_unicode_escapes(text))
     add(_reveal_tags(text))
@@ -649,9 +701,128 @@ def _decoded_once(text):
         add(_strip_terminal(text, keep_notes=True))
     add(_runs(text, lambda c: c.isascii() and (c.isalnum() or c in "+/-_"), _base64))
     add(_runs(text, lambda c: c in "0123456789abcdefABCDEF", _hex))
+    add(_runs(text, lambda c: c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", _base32))
+    add(_joined_lines(text))
+    # six letters written as numbers hold at least six digits
+    if len(re.findall("[0-9]", text)) >= 6:
+        for read in (_binary_number, _hex_number, _decimal_number):
+            add(_number_list(text, read))
     add(_nato(text))
     add(_morse(text))
     return out
+
+
+# The text without HTML tags and comments, so "se<b></b>cret" is one word again
+def _without_markup(text):
+    out, rest, comments = [], text, True
+    while "<" in rest:
+        at = rest.index("<")
+        out.append(rest[:at])
+        rest = rest[at:]
+        if comments and rest.startswith("<!--"):
+            end = rest.find("-->", 4)
+            if end != -1:
+                rest = rest[end + 3:]
+                continue
+            comments = False
+        tag = re.match(r"</?[A-Za-z][^<>]*>", rest)
+        if tag:
+            rest = rest[tag.end():]
+        else:
+            out.append("<")
+            rest = rest[1:]
+    out.append(rest)
+    return "".join(out)
+
+
+# Program-style codes: "\\x73", "\\163" (octal) and "\\u{73}", each one byte (or one character for \\u)
+_BACKSLASH_RE = re.compile(rb"\\x([0-9a-fA-F]{2})|\\([0-3][0-7]{2}|[0-7]{2})|\\u\{([0-9a-fA-F]{1,6})\}")
+
+
+def _backslash_codes(text):
+    def plain(m):
+        if m[1]:
+            return bytes([int(m[1], 16)])
+        if m[2]:
+            return bytes([int(m[2], 8)])
+        value = int(m[3], 16)
+        return chr(value).encode() if value <= 0x10FFFF and not 0xD800 <= value < 0xE000 else m[0]
+    data = text.encode("utf-8")
+    out = _BACKSLASH_RE.sub(plain, data)
+    try:
+        return out.decode("utf-8") if out != data else None
+    except UnicodeDecodeError:
+        return None
+
+
+# Base32: capital letters and 2 to 7, five bits each
+def _base32(run):
+    bits, count, out = 0, 0, bytearray()
+    for c in run:
+        bits = (bits << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".index(c)
+        count += 5
+        if count >= 8:
+            count -= 8
+            out.append((bits >> count) & 0xFF)
+            bits &= (1 << count) - 1
+    return _readable(out)
+
+
+# Base64 is often cut into lines. Joins a line to the next when both hold nothing but base64 letters
+def _joined_lines(text):
+    out, changed, last = [], False, ""
+    for i, line in enumerate(text.split("\n")):
+        line = line[:-1] if line.endswith("\r") else line
+        if i > 0:
+            if len(last) >= 8 and _CODED_RE.fullmatch(last) and _CODED_RE.fullmatch(line):
+                changed = True
+            else:
+                out.append("\n")
+        out.append(line)
+        last = line
+    return "".join(out) if changed else None
+
+
+_CODED_RE = re.compile(r"[A-Za-z0-9+/\-_=]+")
+
+
+# One letter written as a number: "01110011", "0x73" or "115"
+def _binary_number(t):
+    return int(t, 2) if re.fullmatch("[01]{7,8}", t) else None
+
+
+def _hex_number(t):
+    m = re.fullmatch("(?:0x)?([0-9a-fA-F]{2})", t)
+    return int(m[1], 16) if m else None
+
+
+def _decimal_number(t):
+    return int(t) if re.fullmatch("[0-9]{2,3}", t) and 32 <= int(t) <= 126 else None
+
+
+# Six or more letters written as numbers in a row ("111 117 114 ..."), turned back into text
+def _number_list(text, read):
+    out, run, changed, start, at = [], [], False, 0, 0
+
+    def flush(piece):
+        nonlocal changed
+        plain = _readable(run) if len(run) >= 6 else None
+        run.clear()
+        out.append(piece if plain is None else f" {plain} ")
+        changed = changed or plain is not None
+    for word in re.findall(r"[^ \t\n\r,;]*[ \t\n\r,;]|[^ \t\n\r,;]+$", text):
+        token = word.rstrip(" \t\n\r,;")
+        value = read(token)
+        end = at + len(word)
+        if value is not None:
+            run.append(value)
+        elif token:
+            flush(text[start:at])
+            out.append(word)
+            start = end
+        at = end
+    flush(text[start:])
+    return "".join(out) if changed else None
 
 
 def _smuggled(text):
@@ -723,6 +894,13 @@ def _morse(text):
 
 
 def _readable(data):
+    data = bytes(data)
+    # Windows programs often write two bytes per letter, one of them zero
+    if len(data) >= 8 and len(data) % 2 == 0:
+        if not any(data[1::2]):
+            data = data[::2]
+        elif not any(data[::2]):
+            data = data[1::2]
     try:
         text = bytes(data).decode("utf-8")
     except UnicodeDecodeError:
@@ -734,11 +912,12 @@ def _readable(data):
 HEX_DIGITS = "0123456789abcdefABCDEF"
 
 
-def _percent(text):
+# A mark ("%" unless told otherwise) and two hex digits, each one byte
+def _percent(text, mark=37):
     b = text.encode("utf-8")
     out, i, changed = bytearray(), 0, False
     while i < len(b):
-        if b[i] == 37 and i + 2 < len(b) and chr(b[i + 1]) in HEX_DIGITS and chr(b[i + 2]) in HEX_DIGITS:
+        if b[i] == mark and i + 2 < len(b) and chr(b[i + 1]) in HEX_DIGITS and chr(b[i + 2]) in HEX_DIGITS:
             out.append(int(b[i + 1:i + 3], 16))
             i += 3
             changed = True
