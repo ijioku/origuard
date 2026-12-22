@@ -485,6 +485,18 @@ class OrderRuleTests(unittest.TestCase):
         self.assertEqual(r.after, [("send", ["read_web"], ("to", "==", "x"), "block")])
 
 
+@unittest.skipUnless(origuard.ENGINE == "rust", "protect: needs the Rust engine")
+class LinkLockTests(unittest.TestCase):
+    def test_hide_or_block(self):
+        g = Guard(text='protect: links except "mysite.com"')
+        self.assertEqual(g.redact("https://mysite.com https://evil.example/?q=1"),
+                         ("https://mysite.com [hidden link]", ["link"]))
+        g = Guard(text='protect: links except "mysite.com" = block')
+        self.assertEqual(g.check_text("https://evil.example"), (False, "protect: link"))
+        self.assertEqual(g.check_text("https://mysite.com"), (True, ""))
+        self.assertEqual(g.rules.links, (["mysite.com"], "block"))
+
+
 class RateLimitPureTests(unittest.TestCase):
     def test_pure_python_refuses_rate_limits(self):
         if origuard.ENGINE == "rust":

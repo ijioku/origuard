@@ -599,3 +599,17 @@ fn order_rule_stops_an_email_after_a_web_page() {
     assert!(ran(3, "add_numbers"));
     assert!(!ran(4, "send_email"));
 }
+
+#[test]
+fn links_to_other_websites_are_hidden_in_results() {
+    let rules = "default = allow\nprotect: links except \"mysite.com\"";
+    let g = Guard::new(core::parse_rules(rules, "test").unwrap());
+    g.from_client(&call(1, "read_page", json!({})));
+    let result = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [
+        { "type": "text", "text": "https://mysite.com/a and ![x](https://evil.example/?q=1)" }] } });
+    let out = g.from_server(&result.to_string());
+    assert_eq!(
+        answer_text(&out),
+        "https://mysite.com/a and ![x]([hidden link])"
+    );
+}

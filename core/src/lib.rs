@@ -23,6 +23,8 @@ pub use checks::{run_tests, TestResult};
 pub use json_keys::json_has_duplicate_keys;
 pub mod limits;
 pub use limits::{Engine, Limit};
+pub mod links;
+pub use links::Links;
 pub mod order;
 pub use order::{After, MAX_CHAT_NAME};
 pub mod sensitive;
@@ -80,6 +82,8 @@ pub struct Rules {
     pub when: Vec<WhenRule>,
     /// `protect:` data kinds to hide, and whether finding one blocks the text (true) or only hides it
     pub hide: Vec<(Kind, bool)>,
+    /// `protect: links`: the only websites links may go to
+    pub links: Option<Links>,
     /// `format:` rules every reply must follow
     pub formats: Vec<Format>,
     /// rate limits: "never_do: send_email more than 20 per hour = block"
@@ -126,6 +130,7 @@ impl Default for Rules {
             meaning: None,
             limits: Vec::new(),
             after: Vec::new(),
+            links: None,
             formats: Vec::new(),
             prepared: Prepared::default(),
         }
@@ -1093,6 +1098,15 @@ fn drop_comment(line: &str) -> &str {
     line
 }
 
+/// Split "links except "a.com"" at the word "except", if there is one.
+fn split_except(list: &str) -> Option<(&str, &str)> {
+    let word = list
+        .split_whitespace()
+        .find(|w| w.eq_ignore_ascii_case("except"))?;
+    let at = word.as_ptr() as usize - list.as_ptr() as usize;
+    Some((&list[..at], &list[at + word.len()..]))
+}
+
 /// Read Orizen rule text. Fails closed: any mistake means no rules at all, with every mistake listed.
 pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
     let mut rules = Rules::default();
@@ -1284,6 +1298,22 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     continue;
                 }
             };
+            // "links except "mysite.com", "*.partner.org"": everything behind "except" is a website
+            let (list, sites) = match split_except(list) {
+                Some((kinds, sites)) => (kinds, Some(sites)),
+                None => (list, None),
+            };
+            if sites.is_some()
+                && !matches!(
+                    clean_name(list.rsplit(',').next().unwrap_or("")).trim_matches('_'),
+                    "links" | "link"
+                )
+            {
+                errors.push(format!(
+                    "{source} line {number}: 'except' only goes right after links (protect: links except \"mysite.com\")"
+                ));
+                continue;
+            }
             let words: Vec<String> = list
                 .split(',')
                 .map(clean_name)
@@ -1300,6 +1330,25 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     rules.check_injection = true;
                     continue;
                 }
+                if matches!(word.trim_matches('_'), "links" | "link") {
+                    if rules.links.is_some() {
+                        errors.push(format!(
+                            "{source} line {number}: write one protect: links line, with every website in it"
+                        ));
+                        continue;
+                    }
+                    let mut allow = Vec::new();
+                    for site in sites.iter().flat_map(|s| s.split(',')) {
+                        match links::read_site(site) {
+                            Ok(site) => allow.push(site),
+                            Err(problem) => {
+                                errors.push(format!("{source} line {number}: {problem}"))
+                            }
+                        }
+                    }
+                    rules.links = Some(Links { allow, block });
+                    continue;
+                }
                 match Kind::parse_list(&word) {
                     Some(kinds) => {
                         for kind in kinds {
@@ -1311,7 +1360,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     }
                     None => errors.push(format!(
                         "{source} line {number}: protect: doesn't know '{word}' \
-                         (use secrets, emails, phones, cards, personal_data, injection or meaning)"
+                         (use secrets, emails, phones, cards, personal_data, links, injection or meaning)"
                     )),
                 }
             }
@@ -1569,6 +1618,11 @@ impl Rules {
                 return Some(phrase);
             }
         }
+        // a link inside a terminal code can be clicked in a terminal, though its address isn't shown
+        let blocks_links = self.links.as_ref().filter(|l| l.block);
+        let link_in_code = blocks_links
+            .filter(|_| text.contains('\u{1b}'))
+            .is_some_and(|l| l.find(&strip_terminal(text, true)));
         let text: &str = &strip_invisible(text);
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
@@ -1588,6 +1642,9 @@ impl Rules {
             .filter(|(_, b)| *b)
             .map(|(k, _)| *k)
             .collect();
+        if link_in_code || blocks_links.is_some_and(|l| l.find(text)) {
+            return Some("protect: link");
+        }
         find_sensitive(text, &blocking)
             .first()
             .map(|f| match f.kind {
@@ -1602,8 +1659,17 @@ impl Rules {
     /// Invisible characters and terminal codes are removed first, so they can't break a key or an address in two.
     pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
-        let (out, found) = sensitive::redact(&strip_hidden(text), &kinds);
-        (out, found.into_iter().map(Kind::as_str).collect())
+        let mut text = strip_hidden(text).into_owned();
+        let mut hidden = Vec::new();
+        // links first, while their addresses are still whole
+        if let Some(links) = &self.links {
+            let (out, count) = links.hide(&text);
+            text = out;
+            hidden = vec!["link"; count];
+        }
+        let (out, found) = sensitive::redact(&text, &kinds);
+        hidden.extend(found.into_iter().map(Kind::as_str));
+        (out, hidden)
     }
 
     /// Check text the AI is about to read (a user message or a tool result) for prompt-injection tricks.

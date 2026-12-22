@@ -504,7 +504,7 @@ fn html(text: &str) -> String {
 }
 
 /// "s" -> "s" (with surrogate pairs joined). Broken escapes stay as they are.
-fn unicode_escapes(text: &str) -> String {
+pub(crate) fn unicode_escapes(text: &str) -> String {
     let cs: Vec<char> = text.chars().collect();
     let code_at = |i: usize| -> Option<u32> {
         if i + 6 > cs.len() || cs[i] != '\\' || (cs[i + 1] != 'u' && cs[i + 1] != 'U') {

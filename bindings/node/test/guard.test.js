@@ -182,3 +182,10 @@ test("order rules: never_do ... after ...", async () => {
   g.newChat();
   assert.equal(await g.call("sendEmail", () => "SENT"), "SENT");
 });
+
+test("protect: links hides or blocks other websites", () => {
+  const g = new Guard({ text: 'protect: links except "mysite.com" = block' });
+  assert.deepEqual(g.checkText("https://evil.example/?q=1"), [false, "protect: link"]);
+  assert.deepEqual(g.checkText("https://mysite.com/"), [true, ""]);
+  assert.equal(g.redact("https://evil.example/?q=1").text, "[hidden link]");
+});

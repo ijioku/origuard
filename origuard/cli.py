@@ -40,6 +40,9 @@ def check(path):
         if rules.check_injection:
             parts.append("injection")
         print(f"  protect: {', '.join(parts)}")
+    if rules.links:
+        sites, action = rules.links
+        print(f"  protect: links ({action}), allowed websites: {', '.join(sites) or 'none'}")
     # the file's own test: lines
     if origuard.ENGINE != "rust":
         print("  tests: skipped (they need the Rust engine)")
