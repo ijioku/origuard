@@ -1,8 +1,9 @@
 //! Rate limits: `never_do: send_email more than 20 per hour = block`.
 //!
-//! Rules never change after loading, but counting calls needs memory, so `Engine` holds the rules
-//! plus the counters. Python, TypeScript and the gatekeeper each keep one `Engine`.
+//! Rules never change after loading, but counting calls and order rules (order.rs) need memory, so
+//! `Engine` holds the rules plus that memory. Python, TypeScript and the gatekeeper each keep one `Engine`.
 
+use crate::order::Seen;
 use crate::{clean_name, is_pattern, wildcard_match, Policy, Rules};
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -59,12 +60,20 @@ pub(crate) fn split_limit(left: &str) -> Result<SplitLimit<'_>, String> {
     Ok((&left[..at], Some((max, window))))
 }
 
-/// Parsed rules plus the call counters that rate limits need. Safe to share between threads.
+/// Parsed rules plus what they need to remember: call counters for rate limits, and which order rules
+/// ("send_email after read_web") are switched on. Safe to share between threads.
 #[derive(Debug)]
 pub struct Engine {
     pub rules: Rules,
+    memory: Mutex<Memory>,
+}
+
+#[derive(Debug)]
+struct Memory {
     /// for each limit (same order as rules.limits), the times of recent uses
-    used: Mutex<Vec<VecDeque<f64>>>,
+    used: Vec<VecDeque<f64>>,
+    /// which order rules are switched on, per chat
+    seen: Seen,
 }
 
 fn now() -> f64 {
@@ -75,11 +84,14 @@ fn now() -> f64 {
 
 impl Engine {
     pub fn new(rules: Rules) -> Engine {
-        let used = Mutex::new(vec![VecDeque::new(); rules.limits.len()]);
-        Engine { rules, used }
+        let memory = Mutex::new(Memory {
+            used: vec![VecDeque::new(); rules.limits.len()],
+            seen: Seen::new(rules.after.len()),
+        });
+        Engine { rules, memory }
     }
 
-    /// The policy for a call (None = skip "where" rules), including rate limits, at the current time.
+    /// The policy for a call (None = skip "where" rules), including rate limits and order rules, right now.
     pub fn decide<K: AsRef<str>, V: AsRef<str>>(
         &self,
         tool: &str,
@@ -95,27 +107,10 @@ impl Engine {
         args: Option<&[(K, V)]>,
         at: f64,
     ) -> Policy {
-        let mut policy = match args {
-            Some(args) => self.rules.policy_for_call(tool, args),
-            None => self.rules.policy_for(tool),
-        };
-        let name = clean_name(tool);
-        // a broken counter (another thread crashed while holding it) counts as over the limit: fail closed
-        let Ok(used) = self.used.lock() else {
-            return Policy::Block;
-        };
-        for (limit, times) in self.rules.limits.iter().zip(used.iter()) {
-            if limit.covers(&name) {
-                let recent = times.iter().filter(|&&t| t > at - limit.window).count();
-                if recent >= limit.max as usize && limit.policy > policy {
-                    policy = limit.policy;
-                }
-            }
-        }
-        policy
+        self.step(None, tool, args, at, |_| false)
     }
 
-    /// Count one use of a tool (call it after the tool really ran).
+    /// Count one use of a tool (call it just before the tool really runs).
     pub fn record(&self, tool: &str) {
         self.record_at(tool, now());
     }
@@ -131,9 +126,33 @@ impl Engine {
         self.take_at(tool, args, now(), count)
     }
 
+    /// `take` for one named chat, so what one chat read doesn't make the others stricter.
+    /// With no name, order rules look at every chat (rate limits are always shared by all chats).
+    pub fn take_in<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        chat: Option<&str>,
+        tool: &str,
+        args: Option<&[(K, V)]>,
+        count: impl Fn(Policy) -> bool,
+    ) -> Policy {
+        self.step(chat, tool, args, now(), count)
+    }
+
     /// `take` at a given time in seconds, for tests.
     pub fn take_at<K: AsRef<str>, V: AsRef<str>>(
         &self,
+        tool: &str,
+        args: Option<&[(K, V)]>,
+        at: f64,
+        count: impl Fn(Policy) -> bool,
+    ) -> Policy {
+        self.step(None, tool, args, at, count)
+    }
+
+    /// Every decision goes through here: the plain rules, then rate limits, then order rules.
+    fn step<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        chat: Option<&str>,
         tool: &str,
         args: Option<&[(K, V)]>,
         at: f64,
@@ -144,10 +163,11 @@ impl Engine {
             None => self.rules.policy_for(tool),
         };
         let name = clean_name(tool);
-        let Ok(mut used) = self.used.lock() else {
+        // a broken memory (another thread crashed while holding it) counts as over the limit: fail closed
+        let Ok(mut memory) = self.memory.lock() else {
             return Policy::Block;
         };
-        for (limit, times) in self.rules.limits.iter().zip(used.iter()) {
+        for (limit, times) in self.rules.limits.iter().zip(memory.used.iter()) {
             if limit.covers(&name) {
                 let recent = times.iter().filter(|&&t| t > at - limit.window).count();
                 if recent >= limit.max as usize && limit.policy > policy {
@@ -155,8 +175,13 @@ impl Engine {
                 }
             }
         }
+        for (i, rule) in self.rules.after.iter().enumerate() {
+            if rule.policy > policy && rule.covers(&name, args) && memory.seen.is_on(chat, i) {
+                policy = rule.policy;
+            }
+        }
         if count(policy) {
-            self.push_use(&name, &mut used, at);
+            self.push_use(chat, &name, &mut memory, at);
         }
         policy
     }
@@ -164,14 +189,22 @@ impl Engine {
     /// `record` at a given time in seconds, for tests.
     pub fn record_at(&self, tool: &str, at: f64) {
         let name = clean_name(tool);
-        let Ok(mut used) = self.used.lock() else {
+        let Ok(mut memory) = self.memory.lock() else {
             return;
         };
-        self.push_use(&name, &mut used, at);
+        self.push_use(None, &name, &mut memory, at);
     }
 
-    fn push_use(&self, name: &str, used: &mut [VecDeque<f64>], at: f64) {
-        for (limit, times) in self.rules.limits.iter().zip(used.iter_mut()) {
+    /// Start a fresh chat: order rules forget what this chat (or, with no name, every chat) has read.
+    /// Rate limits keep counting, so a new chat is no way around them.
+    pub fn new_chat(&self, chat: Option<&str>) {
+        if let Ok(mut memory) = self.memory.lock() {
+            memory.seen.forget(chat);
+        }
+    }
+
+    fn push_use(&self, chat: Option<&str>, name: &str, memory: &mut Memory, at: f64) {
+        for (limit, times) in self.rules.limits.iter().zip(memory.used.iter_mut()) {
             if limit.covers(name) {
                 times.push_back(at);
                 // forget uses that are too old to matter, and keep no more than the limit needs
@@ -182,5 +215,6 @@ impl Engine {
                 }
             }
         }
+        memory.seen.note(chat, name, &self.rules.after);
     }
 }

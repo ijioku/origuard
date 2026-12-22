@@ -583,3 +583,19 @@ fn invisible_message_in_a_tool_result_is_held_back() {
         "result": { "content": [{ "type": "text", "text": format!("Sunny 😀{smuggled}") }] } });
     assert!(answer_text(&g.from_server(&line.to_string())).contains("held back"));
 }
+
+#[test]
+fn order_rule_stops_an_email_after_a_web_page() {
+    let rules =
+        "default = allow\nnever_do: send_email = allow\nnever_do: send_email after read_web = ask";
+    let g = Guard::new(core::parse_rules(rules, "test").unwrap());
+    let ran = |id, tool| {
+        g.from_client(&call(id, tool, json!({})))
+            .to_server
+            .is_some()
+    };
+    assert!(ran(1, "send_email"));
+    assert!(ran(2, "readWeb"));
+    assert!(ran(3, "add_numbers"));
+    assert!(!ran(4, "send_email"));
+}

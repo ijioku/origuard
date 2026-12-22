@@ -69,6 +69,9 @@ class Rules:
         self.hide = []
         # rate limits, each one is (tool, most uses, window in seconds, policy); needs the Rust engine
         self.limits = []
+        # order rules ("send_email after read_web"), each one is (tool, tools that switch it on, None or
+        # (arg, op, value), policy); needs the Rust engine
+        self.after = []
         # protect: injection; needs the Rust engine
         self.check_injection = False
         # protect: meaning: "" (off), "block" or "ask"; needs a meaning checker (origuard-pro)
@@ -896,6 +899,16 @@ def _drop_comment(line):
     return line
 
 
+# True if a never_do line, already split at "where", holds an order rule ("send_email after read_web")
+def _has_after(parts):
+    words = parts[0].lower().split()
+    if "after" in words and len(words) > 1:
+        return True
+    # in the condition, a last word "after" is just the value; anything behind it means a misplaced order
+    # (text inside closed quotes doesn't count)
+    return len(parts) == 2 and "after" in re.sub(r"\"[^\"]*\"|'[^']*'", ' "" ', parts[1]).lower().split()[:-1]
+
+
 # Read Orizen rule text and turn it into a Rules object (fails closed)
 def parse_rules(text, source="<rules>"):
     # start with an empty rule set
@@ -933,6 +946,11 @@ def parse_rules(text, source="<rules>"):
             # Check if the left side has an argument-level "where" condition
             where_cond = None
             where_match = re.split(r"\bwhere\b", left, maxsplit=1, flags=re.IGNORECASE)
+            # order rules need the Rust engine too; "after" inside quotes, or as a tool's whole name, is not one
+            if _has_after(where_match):
+                errors.append(f"{source} line {number}: 'after' rules need the Rust engine (install a prebuilt "
+                              "origuard wheel, or unset ORIGUARD_PURE_PYTHON)")
+                continue
             tool = clean_name(where_match[0])
             policy = policy.strip().lower()
             # a rule with no tool name is a mistake
@@ -1163,7 +1181,7 @@ class Guard:
         # allowed tools run straight away
         else:
             self._log(name, "allowed", kwargs)
-        # count the use for rate limits, then (only now) the real tool runs
+        # count the use for rate limits and order rules, then (only now) the real tool runs
         self._record(tool)
         return func(**kwargs)
 
@@ -1194,7 +1212,12 @@ class Guard:
             result = await result
         return result
 
-    # Count one use of a tool for rate limits (only the Rust engine has rate limits)
+    # Start a fresh chat: "send_email after read_web" rules forget what was read. Rate limits keep counting.
+    def new_chat(self):
+        if self._engine is not None:
+            self._engine.new_chat()
+
+    # Count one use of a tool for rate limits and order rules (only the Rust engine has them)
     def _record(self, tool):
         if self._engine is not None:
             self._engine.record(str(tool))
@@ -1283,7 +1306,7 @@ if _native is not None:
     def parse_rules(text, source="<rules>"):
         # Rust lists every mistake; turn them into the usual ZenError
         try:
-            tools, conditions, default, never_say, when, hide, limits, injection, formats, meaning = _native.parse_rules(str(text), str(source))
+            tools, conditions, default, never_say, when, hide, limits, injection, formats, meaning, after = _native.parse_rules(str(text), str(source))
         except ValueError as e:
             raise ZenError(str(e)) from None
         # fill a normal Rules object so apps that read guard.rules see no change
@@ -1293,6 +1316,7 @@ if _native is not None:
         rules.when = [(list(phrases), reminder) for phrases, reminder in when]
         rules.hide = [tuple(h) for h in hide]
         rules.limits = [tuple(x) for x in limits]
+        rules.after = [tuple(x) for x in after]
         rules.check_injection = injection
         rules.formats = list(formats)
         rules.meaning = meaning

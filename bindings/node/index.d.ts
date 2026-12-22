@@ -27,6 +27,8 @@ export declare class Guard {
   policyFor(tool: string, args?: Record<string, unknown> | null): Policy;
   /** Checks the rules, asks if needed, and only then runs the tool. Returns a [BLOCKED] or [DENIED] message if it did not run. */
   call<A extends Record<string, unknown>, R>(tool: string, func: Tool<A, R>, args?: A): Promise<R | string>;
+  /** Start a fresh chat: `send_email after read_web` rules forget what was read. Rate limits keep counting. */
+  newChat(): void;
   /** Wraps tools so every call goes through the guard. */
   wrap<T extends Array<(args: any) => any>>(
     funcs: [...T],

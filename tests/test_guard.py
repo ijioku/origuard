@@ -436,12 +436,73 @@ class RateLimitTests(unittest.TestCase):
         self.assertIn("[BLOCKED]", runs[2])
 
 
+@unittest.skipUnless(origuard.ENGINE == "rust", "order rules need the Rust engine")
+class OrderRuleTests(unittest.TestCase):
+    RULES = ("never_do: send_email = allow\nnever_do: read_web = allow\nnever_do: open_page = ask\n"
+             "never_do: send_email after read_web, open_page = ask")
+
+    def test_email_asks_once_a_web_page_was_read(self):
+        asked = []
+        g = Guard(text=self.RULES, on_ask=lambda tool, args: asked.append(tool))
+        self.assertEqual(g.call("send_email", lambda: "SENT"), "SENT")
+        g.call("read_web", lambda: "a page")
+        self.assertIn("[DENIED]", g.call("send_email", lambda: "SENT"))
+        self.assertEqual(asked, ["send_email"])
+        g.new_chat()
+        self.assertEqual(g.call("send_email", lambda: "SENT"), "SENT")
+
+    def test_a_denied_page_was_never_read(self):
+        g = Guard(text=self.RULES, on_ask=lambda tool, args: False)
+        g.call("open_page", lambda: "a page")
+        self.assertEqual(g.call("send_email", lambda: "SENT"), "SENT")
+
+    def test_a_reader_that_crashed_still_counts(self):
+        g = Guard(text=self.RULES, on_ask=lambda tool, args: False)
+
+        def crash():
+            raise OSError("half a page")
+        with self.assertRaises(OSError):
+            g.call("read_web", crash)
+        self.assertIn("[DENIED]", g.call("send_email", lambda: "SENT"))
+
+    def test_async_tools(self):
+        import asyncio
+        g = Guard(text=self.RULES, on_ask=lambda tool, args: False)
+
+        async def steps():
+            await g.acall("read_web", lambda: "a page")
+            return await g.acall("send_email", lambda: "SENT")
+        self.assertIn("[DENIED]", asyncio.run(steps()))
+
+    def test_new_chat_keeps_rate_limits(self):
+        g = Guard(text="never_do: ping = allow\nnever_do: ping more than 1 per hour = block")
+        g.call("ping", lambda: "ok")
+        g.new_chat()
+        self.assertIn("[BLOCKED]", g.call("ping", lambda: "ok"))
+
+    def test_rules_object_shows_them(self):
+        r = parse_rules('never_do: send after read_web where to == "x"')
+        self.assertEqual(r.after, [("send", ["read_web"], ("to", "==", "x"), "block")])
+
+
 class RateLimitPureTests(unittest.TestCase):
     def test_pure_python_refuses_rate_limits(self):
         if origuard.ENGINE == "rust":
             self.skipTest("only for the pure-Python engine")
         with self.assertRaises(ZenError):
             parse_rules("never_do: send_email more than 2 per hour = block")
+
+    def test_pure_python_refuses_order_rules(self):
+        if origuard.ENGINE == "rust":
+            self.skipTest("only for the pure-Python engine")
+        for bad in ("never_do: send after read_web = ask", "never_do: send AFTER\tread_web",
+                    "never_do: send where a > 5 after read_web = ask",
+                    "never_do: send where a contains 'x' after read_web = ask"):
+            with self.assertRaises(ZenError, msg=bad):
+                parse_rules(bad)
+        for fine in ("never_do: after = block", "never_do: send where a contains 'day after tomorrow' = ask",
+                     "never_do: send where a contains after = ask"):
+            parse_rules(fine)
 
 
 class CheckCommandTests(unittest.TestCase):

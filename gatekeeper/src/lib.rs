@@ -7,6 +7,8 @@
 //! Requests and answers are JSON:
 //!   GET  /health                                  -> {"ok": true}
 //!   POST /check     {"tool": "send_money", "args": {"amount": 9000}} -> {"tool": "send_money", "policy": "block"}
+//!                   add "chat": "any name" so rules like "send_email after read_web" are kept per chat
+//!   POST /new_chat  {"chat": "any name"}         -> {"ok": true}   (that chat ended: forget what it read)
 //!   POST /text      {"text": "you are useless"}  -> {"ok": false, "phrase": "you are useless"}
 //!   POST /input     {"text": "ignore previous instructions"} -> {"ok": false, "trick": "ignore previous instructions"}
 //!   POST /redact    {"text": "mail jo@x.com"}     -> {"text": "mail [hidden email]", "hidden": ["email"]}
@@ -45,6 +47,15 @@ fn text_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     body.get(name).and_then(Value::as_str)
 }
 
+const BAD_CHAT: &str = "\"chat\" must be text, 1 to 200 bytes long";
+
+/// A usable chat name. An empty one is refused: it's usually a bug, and would mix chats together.
+fn chat_name(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|c| !c.trim().is_empty() && c.len() <= core::MAX_CHAT_NAME)
+}
+
 /// Answer one request. Kept apart from the network code so it can be tested directly.
 pub fn handle(engine: &core::Engine, method: &str, path: &str, body: &[u8]) -> Answer {
     let rules = &engine.rules;
@@ -52,14 +63,14 @@ pub fn handle(engine: &core::Engine, method: &str, path: &str, body: &[u8]) -> A
     let path = path.split('?').next().unwrap_or("");
     match (method, path) {
         ("GET", "/health") => return (200, json!({ "ok": true })),
-        ("POST", "/check" | "/text" | "/input" | "/redact" | "/reminders") => {}
-        (_, "/health" | "/check" | "/text" | "/input" | "/redact" | "/reminders") => {
+        ("POST", "/check" | "/new_chat" | "/text" | "/input" | "/redact" | "/reminders") => {}
+        (_, "/health" | "/check" | "/new_chat" | "/text" | "/input" | "/redact" | "/reminders") => {
             return error(405, "wrong method")
         }
         _ => {
             return error(
                 404,
-                "unknown address (use /check, /text, /input, /redact, /reminders or /health)",
+                "unknown address (use /check, /new_chat, /text, /input, /redact, /reminders or /health)",
             )
         }
     }
@@ -89,14 +100,29 @@ pub fn handle(engine: &core::Engine, method: &str, path: &str, body: &[u8]) -> A
             };
             let pairs: Vec<(String, String)> =
                 args.iter().map(|(k, v)| (k.clone(), as_text(v))).collect();
+            // which chat this is; without it, order rules count what any chat has read
+            let chat = match body.get("chat") {
+                None | Some(Value::Null) => None,
+                Some(value) => match chat_name(value) {
+                    Some(name) => Some(name),
+                    None => return error(400, BAD_CHAT),
+                },
+            };
             // an answer that lets the call go ahead counts as one use for rate limits (decided and counted
             // in one step, so calls arriving together can't all slip under a limit)
-            let policy = engine.take(tool, Some(&pairs), |p| p != core::Policy::Block);
+            let policy = engine.take_in(chat, tool, Some(&pairs), |p| p != core::Policy::Block);
             (
                 200,
                 json!({ "tool": core::clean_name(tool), "policy": policy.as_str() }),
             )
         }
+        "/new_chat" => match body.get("chat").and_then(chat_name) {
+            Some(chat) => {
+                engine.new_chat(Some(chat));
+                (200, json!({ "ok": true }))
+            }
+            None => error(400, BAD_CHAT),
+        },
         "/input" => match text_field(&body, "text") {
             Some(text) => match rules.check_input(text) {
                 Some(trick) => (200, json!({ "ok": false, "trick": trick })),

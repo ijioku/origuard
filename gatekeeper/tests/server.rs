@@ -279,3 +279,31 @@ fn a_key_given_twice_is_refused() {
     assert_eq!(status, 400);
     assert_eq!(answer["policy"], "block");
 }
+
+#[test]
+fn order_rules_are_kept_per_chat() {
+    let engine = origuard_core::Engine::new(
+        origuard_core::parse_rules(
+            "default = allow\nnever_do: send = allow\nnever_do: send after read_web = block",
+            "t",
+        )
+        .unwrap(),
+    );
+    let ask = |path: &str, body: Value| handle(&engine, "POST", path, body.to_string().as_bytes());
+    let send =
+        |chat: &str| ask("/check", json!({"tool": "send", "chat": chat})).1["policy"].clone();
+    ask("/check", json!({"tool": "read_web", "chat": "a"}));
+    assert_eq!(send("a"), "block");
+    assert_eq!(send("b"), "allow");
+    // no chat name: could be any chat, so the strict answer
+    assert_eq!(ask("/check", json!({"tool": "send"})).1["policy"], "block");
+    assert_eq!(ask("/new_chat", json!({"chat": "a"})).0, 200);
+    assert_eq!(send("a"), "allow");
+    // a chat name that can't be used is refused, which apps treat as block
+    for bad in [json!(""), json!("  "), json!(5), json!("x".repeat(201))] {
+        let (status, answer) = ask("/check", json!({"tool": "send", "chat": bad}));
+        assert_eq!((status, answer["policy"].as_str()), (400, Some("block")));
+        assert_eq!(ask("/new_chat", json!({"chat": bad})).0, 400);
+    }
+    assert_eq!(ask("/new_chat", json!({})).0, 400);
+}

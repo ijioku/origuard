@@ -18,6 +18,15 @@ type ParsedRules<'py> = (
     bool,
     Vec<String>,
     &'static str,
+    Vec<AfterRow<'py>>,
+);
+
+/// One order rule for Python: (tool, [tools that switch it on], None or (arg, op, value), policy).
+type AfterRow<'py> = (
+    String,
+    Vec<String>,
+    Option<(String, &'static str, Bound<'py, PyAny>)>,
+    &'static str,
 );
 
 /// The rule value as Python sees it: a float for >, >=, <, <=, text otherwise.
@@ -68,6 +77,18 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
         .iter()
         .map(|l| (l.tool.clone(), l.max, l.window, l.policy.as_str()))
         .collect();
+    let mut after = Vec::new();
+    for a in &rules.after {
+        let cond = match &a.condition {
+            Some(c) => Some((
+                c.arg.clone(),
+                c.op.as_str(),
+                expected_to_py(py, &c.expected)?,
+            )),
+            None => None,
+        };
+        after.push((a.tool.clone(), a.sources.clone(), cond, a.policy.as_str()));
+    }
     Ok((
         tools,
         conditions,
@@ -86,6 +107,7 @@ fn parse_rules<'py>(py: Python<'py>, text: &str, source: &str) -> PyResult<Parse
             })
             .collect(),
         rules.meaning.map_or("", |p| p.as_str()),
+        after,
     ))
 }
 
@@ -114,9 +136,14 @@ impl Engine {
         self.engine.decide(tool, args.as_deref()).as_str()
     }
 
-    /// Count one use of a tool for rate limits (call it after the tool ran).
+    /// Count one use of a tool, for rate limits and order rules (call it just before the tool runs).
     fn record(&self, tool: &str) {
         self.engine.record(tool)
+    }
+
+    /// Order rules forget what was read so far (rate limits keep counting).
+    fn new_chat(&self) {
+        self.engine.new_chat(None)
     }
 
     /// The first banned phrase in the text, or "".

@@ -7,6 +7,7 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 - **Engine:** in Rust (`core/`). Python wrapper (`origuard/`, `bindings/python/`), TypeScript wrapper (`bindings/node/`), and the gatekeeper web server for every other language (`gatekeeper/`).
 - **Orizen rules:**
   - `never_do:`: allow, ask or block a tool. Supports `where` conditions, name patterns like `delete_*`, and rate limits like `more than 20 per hour`.
+    Order rules (Dec 22, `core/src/order.rs`): `never_do: send_email after read_web = ask`, kept per chat.
     Allow-lists: `where to not matches "*@me.com", "*@partner.org" = block` (every item must fit; see README).
   - `never_say:`: banned phrases, checked in replies and inside tool arguments.
   - `when:`: reminders.
@@ -46,7 +47,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      taken off by mistake.
      Tested against the real `@modelcontextprotocol/server-filesystem` server. Next: ask a person for `ask` calls
      (paid extra: Slack or phone approvals).
-   - Red team: `python tests/test_red_team.py --report`. 194 attacks, 188 stopped (round 4 on Dec 22 added 28 tricks a person
+   - Red team: `python tests/test_red_team.py --report`. 208 attacks, 201 stopped (round 5 on Dec 22 added 14 tries
+     against order rules, 13 stopped; the other is a reading tool the rules don't name. Round 4 on Dec 22 added 28 tricks a person
      can't see: smuggled emoji bytes, terminal codes, hidden HTML; 26 stopped. The other 2 are a polite order and a plain
      link carrying data. Round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
      NATO spelling, Morse code, %-encoded keys, full-width @). The 4 older gaps need a model that
@@ -60,6 +62,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
    - Slack or phone approvals
    - rule packs
    - other-language keywords, checked by native speakers
+   - Next from the open-source study (origuard-pro `docs/NEXT-STEPS.md`, section 11): the link lock (`protect: links`),
+     then the scoreboard.
 3. **Phase 3:**
    - model-based checks (injection, unsafe content with the always-blocked hard list, topics)
    - tamper-proof audit log
