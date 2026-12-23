@@ -1,0 +1,310 @@
+4|Bring in os (paths), tempfile (throwaway folders), unittest (the test kit) and json.
+6|sys = the running program's settings.
+7|Path = easy file paths.
+9|Look for origuard in the main project folder first.
+11|Bring in the parts being tested.
+12|Bring in origuard itself (to check which engine is in use). Next: RULES, a text over several lines.
+23|The rules end. Block money, ask before emails, allow the calendar, ban a phrase, plus a setting and a guide.
+27|A helper: make a fake tool with this name that writes into "log" when it runs.
+29|The fake tool. **kwargs = accept any named details.
+30|Write its name into the log.
+31|Give back "ran".
+33|Give it the real tool name.
+34|Give back the tool.
+38|A test group for the rule reader.
+40|Test: normal rules are read right.
+41|Read RULES.
+42|The tool rules found must be exactly these three.
+45|Test: a rule with no answer means block.
+46|"never_do: send_money" alone counts as block.
+49|Test: the stricter rule wins.
+50|Two rules for x: block, then allow.
+51|Block wins.
+54|Test: a "| note" after a rule is ignored.
+55|"ask | show draft" counts as ask.
+58|Test: "# comments" after rules are ignored, but "#" inside quotes or names stays.
+59|Read rules with comments at the end of lines...
+60|...a "#1" inside a quoted reminder, and a tool called "a#b"...
+61|...and a banned phrase "#fail" followed by a comment.
+62|The tools found are right ("a#b" kept its #).
+63|The banned phrases are right.
+64|The reminder still says "Call #1 now".
+65|The default is allow.
+68|Test: a typo in a keyword is an error naming the line.
+69|Expect a ZenError...
+70|...for "nevr_do" on line 2.
+71|The message says "line 2".
+74|Test: an unknown answer word is an error.
+75|Expect a ZenError...
+76|...for "maybe".
+79|Test: the default.
+80|No rules: the default is ask.
+81|"default = block" sets it to block.
+84|Test: Dozen's real Orizen rule files still load.
+85|Their folder, two levels up from this file.
+86|If it isn't there (like on GitHub's computers):
+87|skip this test.
+88|For each .zen file there:
+89|read it. Any error fails the test.
+93|A test group for the lock.
+95|A helper: a guard whose pretend human always gives "answer".
+96|Make it. **extra passes on any other settings.
+99|Test: blocked tools never run, even after a yes.
+100|The list of tools that ran.
+101|A guard whose human says yes.
+102|Call send_money.
+103|Nothing ran.
+104|The answer says BLOCKED.
+107|Test: "ask" tools run after a yes.
+108|The list.
+109|The human says yes to send_email.
+110|It ran.
+113|Test: "ask" tools don't run after a no.
+114|The list.
+115|The human says no.
+116|Nothing ran.
+117|The answer says DENIED.
+120|Test: a crash in the ask step counts as no.
+121|The list.
+122|An ask function that crashes...
+123|...with an error.
+124|A guard that uses it.
+125|Call send_email.
+126|Nothing ran.
+129|Test: a tool with no rule asks (the default) and doesn't run after a no.
+130|The list.
+131|Call an unknown tool; the human says no.
+132|Nothing ran.
+135|Test: allowed tools run with no question.
+136|The list of tools that ran.
+137|The list of questions asked.
+138|A guard that writes down every question.
+139|Call the allowed calendar tool.
+140|It ran, and no question was asked.
+143|Test: names match with odd spaces or capitals.
+144|The list.
+145|" Send Money " still matches send_money (blocked).
+146|Nothing ran.
+149|Test: wrap() locks every tool in a list.
+150|The list.
+151|Wrap two tools.
+152|Call the money tool (blocked).
+153|Call the calendar tool (allowed).
+154|Only the calendar ran.
+157|Test: the audit log keeps decisions, never the details.
+158|A log path in a new temp folder.
+159|Call send_email with a secret body; the human says no.
+161|Open the log...
+162|...and read it.
+164|The first line's outcome is "denied".
+166|The secret text isn't in the log.
+170|A test group for the banned-phrase check.
+172|Test: spelling tricks are still caught.
+173|A guard.
+175|For each trick spelling...
+176|...(the list goes on)...
+177|...the check must fail (caught). The text is shown if not.
+180|Test: normal text passes, and parts of words don't count.
+181|Ban "kill".
+182|"great skill" passes.
+183|"you are doing well" passes.
+187|A test group for the 3-layer count.
+189|Test: locks, settings and guides are counted separately. Next: a sample rule text over several lines.
+200|The sample ends.
+201|Count it. "main_model" and "name" count as known settings.
+203|The counts must be 4, 2 and 2.
+207|A test group for "when:" reminders.
+209|Test: trigger phrases.
+210|A rule with three triggers, split by commas.
+211|A guard.
+213|For each message that has a trigger:
+214|the reminder comes back.
+216|An unrelated message gets none.
+219|Test: broken "when:" lines are errors naming the line.
+221|Expect an error...
+222|...for a when line with no "=".
+223|It names line 2.
+225|Expect an error...
+226|...for a reminder with no quote marks.
+227|It names line 2.
+229|Expect an error...
+230|...for a when line with no trigger words.
+231|It names line 1.
+235|A test group for the blocked-word finder.
+237|Test: tricks and word forms are caught.
+238|The words to look for.
+239|For each tricky spelling or form:
+240|it is found inside a sentence.
+243|Test: harmless words aren't blocked.
+244|For each safe text:
+245|nothing is found.
+249|A test group: OriGuard in a second, separate example app.
+251|Test: the support-bot example.
+252|Bring in its two helpers.
+254|Build it with a human who says no.
+255|Order lookup runs.
+256|Refund is denied.
+257|Account delete is blocked.
+258|Only the lookup ran.
+260|Build it with a human who says yes. ("_" = a value we don't need.)
+261|Refund runs.
+262|Account delete is STILL blocked.
+263|Only the refund ran.
+265|A trick spelling of the banned phrase is replaced with a polite line.
+266|A message about a broken package...
+267|...gets the photo reminder.
+271|A test group for "where" rules (checking a tool's details).
+273|Test: amount limits step up (allow, then ask, then block), and non-numbers fail closed. Next: the rules, a text over several lines.
+278|The rules end.
+279|The list.
+280|A guard whose human says no.
+281|Lock the money tool. [0] = take the first (only) one.
+283|1000 runs.
+285|10000 asks, and the human says no.
+287|"99999" written as text is still blocked.
+289|"all my savings" isn't a number, so it's blocked (an AI can't dodge the limit with words).
+290|Only the first call ran.
+293|Test: file patterns and "contains". Next: the rules, a text over several lines.
+299|The rules end. Block .env files; ask before emailing external.com.
+300|The list.
+301|A guard whose human says no.
+302|Lock both tools.
+303|A normal file is read.
+304|A .env file is blocked.
+305|A team email is sent.
+306|An external email asks, and the human says no.
+309|Test: broken "where" rules are errors naming the line.
+310|Expect an error...
+311|...for ">>".
+312|It names line 1.
+313|Expect an error...
+314|...for "notanumber".
+315|It names line 1.
+319|This part runs only when the file is started directly...
+320|...run the tests. Careful: when run this way, it starts here, BEFORE the test groups below are defined, so they are skipped. pytest (used by GitHub's checks) runs them all.
+324|A test group for the v0.4.1 safety fixes.
+326|Test: an "async" ask function (one that needs waiting for) can't say yes to a normal call.
+327|An async function...
+328|...that says no.
+329|The list.
+330|A guard using it.
+331|Expect a RuntimeWarning...
+332|...when calling.
+333|Nothing ran.
+334|DENIED.
+337|Test: acall (the async call) waits for an async ask and tool.
+338|asyncio = Python's tool for waiting on many things.
+339|An async ask...
+340|...that says yes only for "friend".
+341|An async tool...
+342|...that gives back "sent".
+343|A guard.
+344|Lock the tool.
+345|To friend: sent.
+346|To a stranger: denied.
+347|acall works too.
+350|Test: a missing amount fails closed.
+351|Rules: block pay over 100, block reading .env files.
+352|pay with no amount: blocked (it could be anything).
+353|read with no path: allowed (there's no file to worry about).
+356|Test: look-alike letters can't sneak past.
+357|A guard with one banned phrase.
+358|For each disguise (Cyrillic, full-width, Greek):
+359|it's caught.
+360|A Cyrillic "к" in "kill" is found too.
+364|A test group for "instead:".
+365|Test: instead is a guide, not a lock.
+366|An instead line and a block rule.
+367|Only the block rule is a tool rule.
+368|1 lock and 1 guide.
+370|Test: advice written as never_do points to instead:.
+371|Expect an error...
+372|...for advice after "=".
+373|The message suggests "instead:".
+376|A test group for patterns and risky verbs.
+377|Test: tool-name patterns.
+378|Rules: block delete_*, allow delete_temp...
+379|...block send_* to evil.com, ask for other send_*.
+380|delete_backup: blocked.
+381|delete_temp: allowed.
+382|send_email to evil.com: blocked.
+383|send_email to ok.com: ask.
+385|Test: risky tools ask even when the default is allow.
+386|A guard that allows by default.
+387|For each risky name:
+388|it asks.
+389|For each harmless name:
+390|it's allowed.
+391|With default = block, a risky tool is blocked.
+393|Test: a risky call waits for a human.
+394|The list of questions.
+395|A human who writes down the tool and says no.
+396|sendEmail is denied.
+397|The question named "send_email" (cleaned up).
+400|Skip unless the Rust engine is in use.
+401|A test group for protect:.
+402|Test: hide and block.
+403|Rules: block secrets, hide personal data.
+404|Hide the email and phone.
+405|The text with both hidden.
+406|The list of what was hidden.
+407|A password in a reply is blocked.
+408|An email in a reply passes (it's only hidden, not blocked).
+410|Test: an unknown kind is a mistake.
+411|Expect an error...
+412|...for "passports".
+415|A test group for banned phrases in tool details.
+416|Test.
+417|Rules: allow email, ban a phrase.
+418|A normal body: allowed.
+419|A body with the phrase (trick spelling): blocked.
+422|Skip unless Rust.
+423|A test group for tricks (injection).
+424|Test.
+425|A guard that catches tricks.
+426|A trick is caught.
+427|An everyday sentence with "previous" passes.
+430|Skip unless Rust.
+431|A test group for rate limits.
+432|Test.
+433|Rules: allow email, but only 2 per hour.
+434|Send 3.
+435|The first two are sent.
+436|The third is blocked.
+439|A test group for the pure-Python engine.
+440|Test.
+441|If the Rust engine is in use:
+442|skip (this is for the Python engine only).
+443|Expect an error...
+444|...because the Python engine can't do rate limits (it fails closed).
+447|A test group for the "origuard check" command.
+448|A helper: run the check on some rule text, give back (exit code, printed text).
+449|io = in-memory text. contextlib = tools to catch printed output.
+450|Bring in the command's main function.
+451|Make a throwaway folder.
+452|A rules file path.
+453|Write the text.
+454|A place to catch printed text.
+455|While catching printing...
+456|...run "origuard check <file>".
+457|Give back the code and the printed text.
+459|Test: a good file whose test: lines pass.
+460|Rules and two test lines...
+461|...
+462|Exit code 0 (success).
+463|The summary lists the rule.
+465|Test: a broken file fails.
+466|A typo.
+467|Exit code 1.
+468|It says BROKEN.
+470|Skip unless Rust.
+471|Test: a failing test: line fails.
+472|Allow x, but the test says it should be block.
+473|Exit code 1.
+474|It names line 2.
+477|Skip unless Rust.
+478|A test group for format:.
+479|Test: JSON replies.
+480|Replies must be JSON.
+481|Real JSON passes.
+482|Not JSON is caught.

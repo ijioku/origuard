@@ -1,0 +1,9 @@
+3|Borrow execFileSync: run another program and wait for it.
+4|File tools.
+5|Path tools (join folder names correctly on every system).
+8|The repo's main folder: two folders up from here.
+10|Run "cargo build --release -p origuard-node" in the main folder, showing its output (builds the Node bridge).
+12|The compiled file's name on Windows or Mac...
+13|...or on Linux
+14|Copy it next to index.js as origuard.node.
+15|Say it's done.

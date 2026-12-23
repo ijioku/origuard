@@ -1,0 +1,102 @@
+1|Use everything from the licence file (the "super" = the file one level up).
+3|A helper: make a new key pair (private, public).
+4|Make it. .unwrap() = "this must work; crash the test if not".
+7|A fixed "today": 15 Dec 2026, counted as days since 1 Jan 1970. A fixed date keeps the tests steady.
+9|"#[test]" = the next function is a test.
+10|Test: reading dates.
+11|1 Jan 1970 is day 0.
+12|15 Dec 2026 is day 20802.
+13|29 Feb 2028 is real (a leap year).
+14|29 Feb 2027 isn't real, so it's refused.
+15|Month 13 isn't real.
+16|A short form like "27-1-1" is refused.
+19|A test.
+20|Test: a signed key works and switches on only its own features.
+21|Make a key pair.
+22|Sign a key for Acme Ltd, plan pro, feature "meaning", ending 31 Dec 2027.
+23|Check it, trusting our public key, on our fixed "today".
+24|It's for Acme Ltd.
+25|"meaning" is switched on.
+26|"mcp-approvals" is NOT (it wasn't in the key).
+29|A test.
+30|Test: the owner plan switches on every paid feature.
+31|Make a key pair.
+32|Sign an owner key (no feature list needed).
+33|Check it...
+34|...it must work...
+35|...and allow any feature name.
+38|A test.
+39|Test: attacks on keys are refused.
+40|Our key pair.
+41|Someone else's private key.
+42|A real key from us.
+43|A helper "ok": does this key pass the check?
+44|Our real key passes.
+45|A note: a key made with someone else's private stamp.
+46|It must fail. Sign with the other key...
+47|(the other private key)
+48|(id)
+49|(who for)
+50|(plan: owner, to try to get everything)
+51|(no features)
+52|(ends in 2099)
+54|...
+55|A note: the details changed to "owner", but the old signature kept.
+56|Split our real key into its parts.
+57|Forged details: written by hand and packed in base64 (a way to write data as safe letters)...
+58|...the r#"..."# form lets the text hold quote marks.
+59|The forged key fails (the signature doesn't fit the new details).
+60|A note: signature removed, emptied or replaced.
+61|No signature part: fails.
+62|An empty signature: fails.
+63|A signature of all zeros: fails.
+64|Take a copy of the real signature as bytes.
+65|Change one letter in it (A becomes B, or anything else becomes A).
+66|That key must fail...
+67|(the pattern)
+68|(the details)
+69|(the changed signature)
+71|A note: more broken shapes.
+72|An extra part on the end: fails.
+73|A wrong start (OG2 instead of OG1): fails.
+74|An empty key: fails.
+75|Only dots: fails.
+76|A note: with no trusted public key, nothing works. This is how it ships until Dozen adds the real public key.
+77|Check with an empty list of public keys: error.
+78|The normal check (using the built-in list, empty for now): error.
+81|A test.
+82|Test: a key works on its last day and stops the day after.
+83|Make a key pair.
+84|A key that ends on 15 Dec 2026.
+85|On 15 Dec it works.
+86|On 16 Dec it fails. unwrap_err() = "this must be an error; give me the message".
+87|The message says "expired".
+90|A test.
+91|Test: a bad end date is refused when making a key.
+92|Make a key pair (we only need the private one; "_" skips the other).
+93|"next year" isn't a date, so signing fails.
+96|A test.
+97|Test: more attacks.
+98|Make a key pair.
+99|A real key.
+100|The "ok" helper again.
+101|A note: a huge key is refused quickly, without a crash.
+102|It must fail...
+103|(the pattern)
+104|(5 million letters of "details")
+105|(and a fake signature)
+107|A note: spaces around the key are fine, but not inside it.
+108|Spaces and a line break around it: works.
+109|A space after the first dot: fails.
+110|A note: the normal base64 form (with = + /) isn't allowed, only the web-safe one.
+111|An "=" on the end: fails.
+112|A note: feature names must match exactly.
+113|Check the real key.
+114|"Meaning" (capital M) or " meaning" (a space) are not switched on.
+115|A note: putting "owner" in the feature list doesn't make it an owner key.
+116|A pro key with a feature called "owner".
+117|It does NOT allow...
+118|...(after checking it)...
+119|..."audit". Only the owner PLAN unlocks everything.
+120|A note: a junk public key, or one of the wrong length, is ignored, not trusted.
+121|Checking with only junk public keys fails.

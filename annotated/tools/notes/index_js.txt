@@ -1,0 +1,101 @@
+4|"Strict mode": JavaScript refuses some sloppy, error-prone habits. A safety switch.
+6|Load Node's built-in file tools (fs = file system), to read rule files and write the audit log.
+7|Load the Rust engine once, when this file starts.
+10|A function that finds and loads the Rust engine.
+11|try = "attempt this; if it throws an error, go to catch".
+12|First try a copy built on this computer (origuard.node).
+13|If that failed (localError = the error)...
+14|...and the reason is NOT just "file not found", it's a real problem: pass it on (throw).
+16|Load the helper that knows which ready-made engine fits this computer.
+17|Ask it: which computer type is this (for example "linux-x64")?
+18|No ready-made engine for this computer?
+19|Throw an error that explains what to do:
+20|which computer type was found ` ${...} ` puts a value inside text),
+21|and how to build the engine yourself.
+24|Try again:
+25|load the ready-made engine package for this computer.
+26|If that fails:
+27|throw an error...
+28|...saying which package failed...
+29|...how to fix it, plus the original error message.
+35|The default way to ask a human. async = it can wait (for typing) without freezing the program.
+36|Load Node's tool for reading typed answers.
+37|Print what the AI wants to run.
+39|For each detail of the call (key = name, value = its value):
+40|print it; JSON.stringify shows hidden characters like \n so nothing is disguised (slice cuts off the quote marks).
+42|Open a "question line" on the keyboard and screen.
+43|Try:
+44|ask, and wait (await) for the typed answer.
+45|Only exactly "yes" (ignoring spaces and capitals) counts as yes.
+46|If anything goes wrong (for example the input is closed)...
+47|...it's a no (fail closed).
+48|finally = "do this whatever happened":
+49|close the question line.
+54|The Guard class: the lock around your tools. A class is a blueprint for making objects.
+56|The builder: runs on new Guard(...).
+57|Accept either a file path (text) or an options object; make one options object either way ({ ...x } copies x).
+58|The rule text: read the file if a path was given, otherwise use the text option (or empty).
+59|A name for error messages: the path, or "<text>".
+61|Hand the rules to the Rust engine (broken rules throw an error here).
+63|Who to ask when a rule says "ask": your function, or the terminal by default.
+65|Where to write the audit log, or null (no log).
+69|May this tool run?
+70|Ask the engine; arguments (if any) are first turned into text.
+74|Write one line to the audit log. The _ in the name means "for inside use".
+75|No log file? Do nothing.
+76|The log entry: time, tool, outcome, and only the argument NAMES (never their values, for privacy).
+77|Add it to the file as one JSON line.
+81|THE MAIN STEP: check, maybe ask, and only then run the tool.
+82|The tool's tidied name, for messages.
+84|Ask the engine for the policy (with the original name).
+86|Blocked?
+87|log it
+88|and give back a message; the tool never runs
+90|Ask?
+92|start with "no"
+93|try:
+94|ask the human and wait; only a real true counts as yes
+95|any error...
+96|...means no
+98|Not approved?
+99|log it
+100|give back a message; the tool doesn't run
+102|Approved: log it.
+104|Allowed: log it.
+107|Count this use for rate limits.
+108|Only now run the real tool, and give back what it returns.
+112|Wrap several tools at once, so every call goes through the guard.
+113|For each tool function, make a new one:
+114|the guarded version: calling it calls the guard instead
+115|give it the same name as the original (so logs and rules see the right name)
+116|use it in place of the original
+121|Check an AI reply.
+122|Ask the engine.
+123|null = fine -> [true, ""]; otherwise [false, the banned thing].
+127|Check incoming text for tricks.
+128|Ask the engine.
+129|null = fine -> [true, ""]; otherwise [false, the trick's name].
+133|Hide private data.
+134|Ask the engine; gives back { text, hidden }.
+138|Which reminders does this message trigger?
+139|Ask the engine.
+145|Turn every argument value into text for the engine.
+146|The result object.
+147|For each argument:
+148|its text form (not set yet)
+149|If it's an object or list...
+150|try:
+151|turn it into JSON text, so rules can see inside it
+152|if that fails (for example a loop inside the object)...
+153|...use the plain text form
+156|Use the JSON text, or the plain text form for everything else.
+158|The result.
+162|The time now as "2026-12-13 15:04:05".
+163|Read the clock.
+164|A helper: add a leading 0 to one-digit numbers ("5" -> "05").
+165|Build the text from the year, month (+1 because JavaScript counts months from 0), day, hours, minutes, seconds.
+169|Find a blocked word.
+170|Ask the engine; "" if none (|| "" = "or empty text if nothing").
+174|Count the layers.
+175|Ask the engine.
+178|What this file offers to other code (what require("origuard") gives you).

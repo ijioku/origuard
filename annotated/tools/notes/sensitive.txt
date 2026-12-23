@@ -1,0 +1,343 @@
+8|Free abilities, plus Hash (so it can be a dictionary key) and ordering.
+9|The kinds of private data OriGuard can find. Exactly one of:
+10|a password, API key or token
+11|a bank card number
+12|an email address
+13|a phone number
+16|Functions that belong to Kind:
+18|Kind -> its name as a word.
+19|Which kind?
+20|Secret is "secret"
+21|Card is "card"
+22|Email is "email"
+23|Phone is "phone"
+28|A word from a protect: line -> the kinds it means (one word can mean several).
+29|Wrap the answer in Some (unknown words leave early with None):
+30|"secret" or "secrets" = Secret
+31|"card" or "cards" = Card
+32|"email" or "emails" = Email
+33|"phone" or "phones" = Phone
+34|"personal_data" = emails, phones and cards together (a bundle, like a meal deal)
+35|anything else: not a kind we know
+41|Free abilities: copy, print, compare.
+42|One thing found: what kind, and where it is in the text.
+43|the kind
+44|where it starts (a byte position)
+45|where it ends
+50|Find every piece of private data of the asked-for kinds. Gives back a list of findings.
+51|List each character with its byte position (some characters use several bytes).
+52|A helper: character number i -> its byte position (or the text's end if past it).
+53|The pieces found: (start, end, kind), counted in characters.
+54|Just the characters, for the finders.
+55|If secrets are wanted...
+56|...run the secrets finder (it adds to spans; &mut = "you may add to my list").
+58|If cards are wanted...
+59|...run the cards finder.
+61|If emails are wanted...
+62|...run the emails finder.
+64|If phones are wanted...
+65|...run the phones finder.
+67|Sort by start position (then kind, then longest first), so overlaps can be removed in one pass.
+68|The final findings.
+69|Everything before this position is already claimed by a finding.
+70|For each piece, in order:
+71|if it overlaps one already kept, or is empty...
+72|...skip it (so one key isn't reported twice)
+74|it claims the text up to its end
+75|keep it as a Finding:
+76|its kind
+77|start, as a byte position
+78|end, as a byte position
+81|The answer.
+85|Black out the data: "mail me at a@b.com" -> "mail me at [hidden email]". Gives back (new text, kinds hidden).
+86|Find everything first.
+87|The new text.
+88|Where the last finding ended.
+89|For each finding:
+90|copy the text between the last finding and this one
+91|write "[hidden "
+92|the kind's name
+93|and "]"
+94|continue after this finding
+96|Copy the rest of the text.
+97|Give back the new text and the list of kinds hidden.
+104|Can this character be part of a key or token?
+105|letters, digits, and _ - + / = .
+109|A fixed table of 22 known key shapes: (how it starts, how long it must be at least). Like recognising a bank card by its first digits.
+110|Amazon Web Services keys start with AKIA and are 20 long. The lines below follow the same pattern for other companies.
+149|The secrets finder.
+150|First, whole private-key blocks (-----BEGIN ... PRIVATE KEY-----).
+151|Position.
+152|Walk the characters:
+153|not a token character?
+154|move on
+155|and try the next one
+157|a token starts here
+158|walk to its end:
+159|(move on while the characters belong in a token)
+161|Is the token broken by a line break right here?
+162|(a "\n", or a Windows "\r\n")
+163|If so:
+164|where the next line starts
+165|the token so far
+166|if the next line carries on with token characters...
+167|(the next character is a token character)
+168|...and the token so far starts like a known key...
+169|...and is at least 12 long...
+171|...treat the line break as part of the key (keys are sometimes wrapped over lines)
+176|Where the token ends.
+177|while it ends with "."...
+178|...don't count the dot (it's the end of a sentence)
+180|The token as text...
+181|(walk its characters)
+182|(skipping line breaks)
+183|(gather)
+184|If it looks like a key...
+185|...record it as a secret.
+188|Then "password = ..." style secrets.
+189|Then passwords inside web addresses.
+193|Find passwords in addresses like https://user:password@example.com.
+194|Position.
+195|Walk the characters (while 3 are left):
+196|not "://"?
+197|move on
+198|and try again
+200|the user part starts after "://"
+201|find its end:
+202|stop at a space or / ? # @
+203|(move on)
+205|if it stopped at "@" (so there's a user part)...
+206|...and the user part has a ":"...
+207|...the password starts after the ":"
+208|if the password isn't empty...
+209|...record it as a secret
+213|Continue after this (always move forward at least one).
+217|Does this token look like a key?
+218|Its length in characters.
+219|Does it match a known key shape...
+220|(walk the table)
+221|(starts with the prefix AND is long enough)
+223|yes: it's a key
+226|A JWT login token: starts "eyJ", has exactly 2 dots, and is long?
+227|yes: it's a key
+230|Otherwise, a long random-looking string: 32+ characters...
+231|...with no dots...
+232|...with capitals...
+233|...small letters...
+234|...and digits...
+235|...and high "entropy" (randomness). Real words aren't random enough.
+239|Entropy: a score for how random a text is. "aaaa" scores 0; random keys score high. (It counts how evenly the characters are spread.)
+240|A dictionary: character -> how often it appears.
+241|How many characters in total.
+242|For each character:
+243|add 1 to its count (make the slot if new)
+244|add 1 to the total
+246|Then add up, for each character...
+247|(each count)
+248|-(share) x log2(share): the standard "Shannon entropy" formula
+249|(the sum is the score)
+253|Find "password = hunter2", "api_key: xyz" and the like.
+254|A lowercase copy of the characters.
+255|A helper: is this a word character?
+256|For each secret word (password, token...):
+257|the word as characters
+258|position
+259|walk the text:
+260|is the word here...
+261|...with no letter just before it...
+262|...and no letter just after it? (is_none_or = "nothing there, or it passes the test")
+263|if not...
+264|move on
+265|and try again
+267|the position after the word
+269|skip a closing quote ("password": ...)
+270|(skip it)
+272|skip spaces
+273|(skip)
+275|the next thing must be ":" or "=", or...
+276|...it's not an assignment: move on
+277|and try again
+279|skip the ":" or "="
+280|skip spaces and quotes
+281|(skip)
+283|the secret value starts here
+284|it runs until a space, quote, comma or semicolon
+285|(move on)
+287|if it is at least 6 characters (shorter is likely not a real secret)...
+288|...record it as a secret
+290|continue after it
+296|Find whole private-key blocks, from -----BEGIN ... PRIVATE KEY----- to -----END ...-----.
+297|The characters back as one text, to search it easily.
+298|Where to search from.
+299|While "-----BEGIN " is found:
+300|where it begins
+301|find the "-----" that closes the header, or else...
+302|...stop
+304|the header words, e.g. "RSA PRIVATE KEY"
+305|where the header ends
+306|not a private key (e.g. a public certificate)?
+307|search after it
+308|and try again
+310|find the end of the block:
+311|"-----END " found:
+312|after "-----END "
+313|the block ends after the next "-----" (or at the text's end)
+315|no END: the rest of the text counts as the key (fail closed)
+317|a helper: byte position -> character number
+318|record the block as a secret
+319|search after it
+325|Is this number standing on its own? (not glued to letters, and not part of a decimal like 3.14)
+326|A helper: letters and digits are "glued" characters.
+327|Is there a decimal point and a digit just before it?
+328|(the check)
+329|Is there a decimal point and a digit just after it?
+330|(the check)
+331|Not glued at the front...
+332|...not glued at the back...
+333|...not after a decimal...
+334|...and not before a decimal.
+341|Find bank card numbers.
+342|Position.
+343|Walk the characters:
+344|not a digit, or glued to a letter or digit before it?
+345|move on
+346|try again
+348|a number starts here
+349|its digits
+350|where it ends
+351|walk on:
+352|a digit:
+353|save its value (the character minus '0' = 0-9)
+354|move on
+355|it ends here (so far)
+356|a space or dash...
+357|...followed by a digit (as in 4111 1111 1111 1111):
+359|skip it
+361|anything else: the number is over
+364|Stands alone, 13 to 19 digits, and passes the Luhn check?
+365|record it as a card
+367|continue after it
+371|The Luhn check: a simple sum every real card number passes. It catches typos and random numbers.
+372|Add up...
+373|(the digits)
+374|(from the right)
+375|(with their position)
+376|for each digit:
+377|every second digit from the right...
+378|...is doubled
+379|if that's over 9...
+380|...subtract 9
+382|otherwise keep it
+385|the other digits stay as they are
+388|(add them all)
+389|A real card's total is a multiple of 10.
+396|Find email addresses: name@domain.tld.
+397|A helper: characters allowed in the name part.
+398|A helper: characters allowed in the domain part.
+399|For each position:
+400|not "@"?
+401|try the next one
+403|walk backwards from "@" to find the name's start:
+404|while the character before is a name character...
+405|...step back
+407|a name can't start with "."...
+408|...so step forward past dots
+410|walk forwards from "@" to find the domain's end:
+411|while it's a domain character...
+412|...step forward
+414|a domain can't end with "." or "-"...
+415|...so step back
+417|empty name or empty domain?
+418|not an email
+420|the domain as text
+421|the part after the last dot ("com", "ng"): the "top-level domain"
+422|The domain must have a dot...
+423|...not start with a dot...
+424|...have no ".."...
+425|...a top-level part of 2+ letters...
+426|...made only of letters.
+428|record it as an email
+431|Then emails written out to dodge filters: "bob [at] gmail [dot] com".
+435|Does this word (any case) start at position i?
+436|The word as characters.
+437|There's room for it...
+438|...and the characters there...
+439|(walked)
+440|(paired with the word's)
+441|...all match, ignoring case.
+445|Find "name [at] domain [dot] com".
+446|The ways people write "@".
+447|The ways people write ".".
+448|A helper: skip spaces from position j and give back the new position.
+449|while it's a space...
+450|...move on
+452|give back the position
+454|For each position:
+455|does one of the "at" forms start here? If not...
+456|...try the next position
+459|walk back over spaces before "[at]"
+460|(while a space is before it)
+461|(step back)
+463|the name ends here
+464|walk back over name characters:
+465|(letters, digits, . _ % + -)
+467|(step back)
+469|no name?
+470|not an email
+473|after "[at]", skip spaces
+474|four boxes at once: end so far, how many dots, the last word read, did we just pass a dot?
+475|read "word [dot] word [dot] word...":
+476|where this word starts
+477|read letters, digits and dashes:
+478|(move on)
+480|no word here?
+481|stop
+483|the email ends here so far
+484|if a dot came before this word...
+485|...count it
+487|remember this word
+488|skip spaces after it
+489|is a "dot" form next?
+490|yes:
+491|skip it and spaces after it
+492|a word should follow
+494|no: the address is over
+497|At least one dot, and the last word is 2+ letters (like "com")?
+498|record it as an email
+507|Find phone numbers.
+508|Position.
+509|Walk the characters:
+510|this character
+511|Can a phone number start here? A digit...
+512|...or "+" or "(" followed by a digit.
+513|Can't start, or glued to a letter, digit or "+" before it?
+514|move on
+515|try again
+517|the number starts here
+518|does it start with "+" (international)?
+519|how many digits
+520|where it ends
+521|was the last character a separator?
+522|walk on:
+523|this character
+524|a digit:
+525|count it
+526|move on
+527|it ends here so far
+528|not a separator
+529|a ")" (not at the start):
+530|move on
+531|it ends here so far
+532|not a separator
+533|a "(" or a "+" at the very start:
+534|move on
+535|not a separator
+536|a space or dash, but not two in a row:
+537|move on
+538|a separator
+540|anything else: the number is over
+543|International numbers need 8+ digits, others 10+.
+544|Stands alone and has between "need" and 15 digits?
+545|record it as a phone number
+547|continue after it
+135|A fixed list of 11 words that usually come just before a secret (password = ..., api_key: ...). Each line below is one.

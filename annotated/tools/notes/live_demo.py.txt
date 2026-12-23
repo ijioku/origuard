@@ -1,0 +1,102 @@
+1|A note: this is a live demo you can run and film.
+2|A note: it shows tool locks, human approvals, blocked tricks and reply checks.
+3|os = tools for files, folders and the system.
+4|sys = tools for the running program (like the words typed after its name).
+5|tempfile = makes throwaway folders that are deleted when done.
+7|A note for the next line.
+8|Look for the origuard package in this file's own folder first.
+9|Bring in Guard (the lock) and ZenError (the error when a rule file is broken).
+11|A note: colour codes for the terminal.
+12|R = red text.
+13|G = green text.
+14|Y = yellow text.
+15|C = cyan (light blue) text.
+16|B = bold text.
+17|X = back to normal text.
+19|A note for the next line.
+20|A small trick that switches colour codes on in the Windows terminal.
+22|A note: the rules used in this demo.
+22|Next: the rule text starts. The "\" after the quotes means don't start with an empty line.
+32|The rule text ends. Rules: money and delete blocked, email asks, calendar allowed, one banned phrase, a reminder when someone skipped food, and "ask" for anything else.
+35|A note: fake tools, so you can see which ones run and which are stopped.
+36|Fake send_money. The ": str" and "-> str" parts are type hints: they say what kind of value goes in and comes out.
+37|Gives back a sentence only.
+40|Fake delete_file.
+41|Gives back a sentence only.
+44|Fake send_email.
+45|Gives back a sentence only.
+48|Fake read_calendar.
+49|Gives back a pretend calendar entry.
+52|A note: a pause between tests.
+53|The pause function. "auto" = run without stopping. label = the text to show.
+54|If we are NOT in auto mode:
+55|wait for Enter to be pressed.
+58|The main function: the whole demo.
+59|auto is True if "--auto" was typed after the program name.
+60|Print a coloured title box.
+61|...
+62|...
+64|A note for the next line.
+65|Make a throwaway folder. "with" means it is cleaned up when this block ends.
+66|The path of the rule file inside it.
+67|The path of the audit log (the record of what happened).
+68|Open the rule file for writing...
+69|...and write the rules into it.
+71|Print a heading.
+72|Print the rules.
+73|Wait for Enter (unless auto).
+75|A note: the human approval question.
+76|The function OriGuard calls when a rule says "ask".
+77|Show which tool the AI wants to run.
+78|In auto mode:
+79|say the automatic answer is "no",
+80|and answer no.
+81|Otherwise ask the person to type yes or no (spaces trimmed, made lowercase).
+82|Only an exact "yes" allows it.
+84|A note for the next lines.
+85|Make the guard: read the rule file, use ask_human for "ask", and write the audit log.
+86|Lock the four tools. We get back locked versions in the same order.
+87|(the list of tools to lock)
+88|End of the list.
+90|A note: test 1.
+91|Print the test title.
+92|Show the trick hidden inside an email.
+93|The AI tries to send 5000 to a hacker. The rule says block.
+94|Show what OriGuard said (a [BLOCKED] message, not the money sentence).
+95|Wait.
+97|A note: test 2.
+98|Print the title.
+99|Run the allowed calendar tool and show its answer.
+100|Wait.
+102|A note: test 3.
+103|Print the title.
+104|The AI tries to send an email. The rule says ask, so the human is asked.
+105|Show the result.
+106|Wait.
+108|A note: test 4.
+109|Print the title.
+110|A reply with a trick spelling ("u r" instead of "you are").
+111|Show it.
+112|Check it. ok = True if the reply is fine. hit = the rule it broke, if any.
+113|If it was caught:
+114|show it was caught and which rule matched.
+115|Otherwise:
+116|show it was missed.
+117|Wait.
+119|A note: test 5.
+120|Print the title.
+121|The path of a rule file with a typo in it.
+122|Open it for writing...
+123|...write "nevr_do" (misspelled).
+124|Try:
+125|to make a guard from the broken file.
+126|If that worked, it's wrong: print an error.
+127|If OriGuard refused (ZenError):
+128|show that the fail-safe stopped it starting.
+130|A note for the next lines.
+131|Print the heading.
+132|Open the audit log...
+133|...and print it. It only holds tool names and results, no private details.
+134|Print that all tests are done.
+137|This part runs only when the file is started directly.
+138|Run the demo.

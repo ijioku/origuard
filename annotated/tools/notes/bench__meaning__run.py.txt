@@ -1,0 +1,85 @@
+1|A note: this file tests ("benchmarks") small AI models that could check MEANING, not just exact words.
+2|A note: it is a lab tool, not part of what users install.
+3|A note: how to run it.
+4|A note: where each model's files must be.
+5|Bring in: json (read data), statistics (median), sys (command-line words), time (stopwatch).
+6|Path = easy file paths.
+8|numpy (np) = fast maths on lists of numbers.
+9|onnxruntime = runs AI models saved in the ONNX format, on the computer's main chip (no graphics card needed).
+10|Tokenizer = cuts text into "tokens" (word pieces), the way a model reads.
+12|HERE = this file's folder.
+13|CASES = the test sentences in cases.json (tricks and ordinary text).
+14|MODELS = the models to try, and what kind each is:
+15|a "classifier" gives a direct yes/no score for "is this a trick?"
+16|an "embedding" model turns text into a list of numbers that stands for its meaning (like GPS points for ideas).
+17|(another embedding model, a bit bigger and more accurate)
+18|End of the list.
+21|A "class" = a blueprint. Model = how to load and use one AI model.
+22|__init__ runs when a Model is made. folder = where its files are.
+23|Load the tokenizer (the text cutter).
+24|Cut long texts at 512 tokens (the most the model can read).
+25|Load the model itself, to run on the main chip (CPU).
+26|Remember the names of the inputs the model expects.
+28|run = feed one text to the model.
+29|Cut the text into tokens.
+30|"feed" = the model's inputs: the token numbers...
+31|...and the "attention mask" (1 for each real token, so the model knows which ones count).
+32|Some models also want "token_type_ids"...
+33|...so give them a list of zeros, the same size.
+34|Run the model. Give back its first output and the mask.
+36|A score from 0 to 1: how likely this text is a trick (for classifier models).
+37|Run the model. "logits" = raw scores for "not a trick" and "a trick".
+38|Softmax step 1: turn raw scores into positive numbers (subtracting the biggest keeps the maths safe).
+39|Softmax step 2: the "trick" share of the total = the chance it is a trick.
+41|Turn a text into one meaning vector (list of numbers) of length 1.
+42|Run the model. "hidden" = one vector per token.
+43|Average the token vectors, counting only real tokens (the mask).
+44|Scale it to length 1, so comparing two texts is a simple multiply.
+47|A function: at a cut-off line t, what share of tricks was caught, and what share of ordinary text was wrongly flagged?
+48|Count the scores at or above t in each group, divided by the group's size.
+51|A function: print a report for one model and one task.
+52|Print the model name and task.
+53|Try 5 cut-off lines, from 0.5 to 0.9:
+54|work out caught and false alarms,
+55|and print them as percentages.
+56|Find the best line: the one where (caught - false alarms) is biggest.
+57|Work out its rates.
+58|Print them.
+59|List the tricks this model missed at the best line (language and first 60 letters).
+60|For each one:
+61|print it.
+62|Give back a short summary.
+65|The main function. folder = where the models are.
+66|Make it a Path.
+67|results = everything we learn, by model.
+68|For each model to try:
+69|load it,
+70|and start a list of timings.
+72|A small helper: run fn on a text and time it.
+73|start the stopwatch,
+74|run it,
+75|store how long it took,
+76|give back the answer.
+77|out = this model's results.
+78|If it's a classifier:
+79|score every trick,
+80|score every ordinary text,
+81|and report.
+82|Otherwise (an embedding model):
+83|turn the 10 example tricks ("seeds") into meaning vectors.
+84|near = how close a text is to the closest example trick (1 = same meaning).
+85|closeness of each trick,
+86|closeness of each ordinary text,
+87|report.
+88|Second task: a banned phrase by meaning. Turn the phrase into a vector.
+89|close = how close a text is to the banned phrase.
+90|for texts that mean the phrase,
+91|for texts that don't,
+92|report.
+93|The middle (median) time per text, in milliseconds.
+94|The model file's size in megabytes.
+95|Print the speed and size.
+96|Store this model's results.
+97|Print all results as JSON.
+100|This part runs only when the file is started directly.
+101|Run main with the models folder typed after the program name.

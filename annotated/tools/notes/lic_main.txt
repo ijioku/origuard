@@ -1,0 +1,59 @@
+7|ExitCode = the number a program gives back when it ends (0 = success).
+9|The program starts here and gives back an exit code.
+10|the words typed after the program's name
+11|the same words as borrowed text (easier to match)
+12|which command was typed?
+13|"keygen <file>": make a key pair
+14|"sign ...": make a customer key:
+15|read the private key file
+16|(or error)
+17|then:
+18|split the features at commas...
+19|(trim each, drop empty ones)
+20|make the key
+22|and print it
+24|"check <key>": check with the built-in public keys
+25|"check <key> <public>": check with the given public key...
+26|(the key)
+27|(the public key)
+28|(today)
+30|anything else: show how to use it
+32|how did it go?
+33|fine: exit code "success"
+34|an error:
+35|print it
+36|exit code "failure"
+41|Make a key pair and save the private half.
+42|the file already exists?
+43|refuse (never overwrite a private key)...
+44|(the message)
+47|make the pair
+48|save the private half
+49|say where it is, and to keep it secret
+50|print the public half (safe to share)
+51|done
+54|Only on Mac and Linux ("unix"):
+55|save the private key so only you can read it
+56|the ability to write
+57|the ability to set file permissions
+58|open the file...
+59|(for writing)
+60|(only if it doesn't exist yet)
+61|(permissions 600 = only the owner can read and write it)
+62|(this file)
+63|(or error)
+64|write the key
+67|On other systems (Windows):
+68|save the private key
+69|write it to the file
+72|Print a checked licence, or pass on the error.
+73|the licence (or stop with its error)
+74|print:
+75|(the line's layout)
+76|(id)
+77|(who for)
+78|(plan)
+79|(features:)
+80|none: "-"
+82|or the list
+85|done

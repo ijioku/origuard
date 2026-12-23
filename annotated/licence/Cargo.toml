@@ -1,0 +1,30 @@
+# LEARNING COPY of licence/Cargo.toml. Each "# ^" line explains the code line just above it.
+
+[package]
+# ^ This package's details:
+name = "origuard-licence"
+# ^ its name
+version = "0.10.0"
+# ^ its version
+edition = "2021"
+# ^ the Rust edition
+# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
+license = "FSL-1.1-ALv2"
+# ^ its licence
+description = "Checks OriGuard licence keys offline (Ed25519 signatures). Also the owner's signing tool."
+# ^ a one-line description
+publish = false
+# ^ never publish it by accident
+
+[dependencies]
+# ^ The packages it needs:
+ed25519-dalek = "3.0.0"
+# ^ ed25519-dalek: digital signatures (the wax seal)
+base64 = "0.23"
+# ^ base64: writing bytes as letters
+serde_json = "1"
+# ^ serde_json: JSON
+origuard-core = { path = "../core" }
+# ^ the engine (for its repeated-key checker)
+getrandom = "0.4"
+# ^ getrandom: truly random numbers from the computer (to make new keys)

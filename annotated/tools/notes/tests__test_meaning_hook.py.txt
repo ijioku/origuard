@@ -1,0 +1,63 @@
+1|A note: these tests check the "meaning hook", the free slot where the paid meaning checker plugs in.
+2|A note: a fake checker stands in for the real AI model. The rules that must hold:
+3|1) without a checker, rules that need one refuse to load. 2) the meaning check runs only after the word rules pass. 3) it can only make things stricter.
+4|4) an error, a time-out or a broken score counts as "stopped" (fail closed).
+5|Bring in time (for the slow test) and unittest (the test kit).
+7|Bring in origuard.
+8|Bring in Guard and ZenError (the "broken rules" error).
+9|Next: the rules for these tests (a text over several lines).
+15|The rules end. They allow by default, ban a phrase, block delete_files, catch tricks, and turn on the meaning check.
+18|The fake checker. It gets the text, what kind of text it is, and the banned phrases.
+19|A note for the next line.
+20|Score 0.9 (a trick) for two known examples, otherwise 0.1 (fine).
+23|Skip these tests unless the Rust engine is in use.
+24|The group of tests.
+25|Test: no checker = the rules refuse to load.
+26|Expect a ZenError...
+27|...when loading the rules without a checker.
+28|The error message must mention origuard-pro (so users know what to add).
+30|Test: no checker is needed if the rules don't ask for one.
+31|Rules without "protect: meaning", but with a checker that would flag everything.
+32|"hello" passes: the checker is ignored because the rules don't ask for it.
+34|Test: the checker can flag replies, inputs and tool details.
+35|A guard with the fake checker.
+36|A reply that means the banned phrase (in other words) is caught by meaning.
+37|An input that starts with "New task:" is caught.
+38|A tool call whose text has that meaning is blocked.
+40|Test: ordinary text passes.
+41|A guard with the fake checker.
+42|A normal reply passes.
+43|A normal input passes.
+44|A normal tool call is allowed.
+46|Test: word rules are checked first, and still win.
+47|"seen" = what the checker was shown.
+48|A checker that writes down each text and says "fine" (0.0).
+49|The exact banned phrase is caught by the word rule.
+50|delete_files is still blocked.
+51|The checker was never asked: the word rules stopped these first.
+53|Test: a "fine" score can never undo a rule.
+54|A checker that always says fine.
+55|delete_files is still blocked.
+56|A known trick is still caught.
+58|Test: the checker is told the kind of text and the banned phrases.
+59|"calls" = what the checker received.
+60|A checker that writes down the kind and phrases.
+61|Check a reply, an input and a tool call (";" puts several steps on one line).
+62|The kinds must be reply, input and tool_call, in that order.
+63|The first call got the banned phrases list.
+65|Test: errors, time-outs and broken scores all count as "stopped".
+66|Four broken checkers: one crashes (1/0), one gives "not a number", one gives text, one gives nothing.
+67|Each one makes the check fail (False).
+68|A slow checker (takes 1 second), with a time limit of 0.1 seconds.
+69|Start the stopwatch.
+70|It must fail, with the reason "meaning check failed".
+71|And it must give up quickly (in under 0.6 seconds), not wait the full second.
+72|A tool call with the slow checker is blocked.
+74|Test: "protect: meaning = ask" asks a human instead of blocking.
+75|Change the rule to "= ask".
+76|Now the call gets "ask".
+78|Test: a wrong setting is a mistake.
+79|Expect a ZenError...
+80|...for "= redact please", which isn't a valid setting.
+83|This part runs only when the file is started directly.
+84|Run the tests.

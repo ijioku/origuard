@@ -1,0 +1,14 @@
+# LEARNING COPY of .gitleaks.toml. Each "# ^" line explains the code line just above it.
+
+# Secret scanner settings. The red-team tests hold fake keys on purpose, to check that OriGuard hides them.
+[extend]
+# ^ [extend] = start from gitleaks' normal rules (gitleaks is a tool that searches code for leaked passwords and keys):
+useDefault = true
+# ^ yes, use the defaults
+
+[allowlist]
+# ^ [allowlist] = places to skip:
+description = "fake keys used by the red-team tests"
+# ^ why: the red-team tests hold FAKE keys on purpose
+paths = ['''tests/test_red_team\.py''']
+# ^ skip this one test file (''' ''' = text taken exactly as written)

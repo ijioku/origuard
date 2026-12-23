@@ -1,0 +1,119 @@
+1|A note: these are the JavaScript tests, and how to run them.
+2|Bring in Node's built-in test runner.
+3|Bring in "assert", which checks a result and fails the test if it's wrong. "strict" = exact comparisons.
+4|fs = files.
+5|os = system info (like the temp folder).
+6|path = build file paths.
+7|Bring in OriGuard's JavaScript parts. ".." = the package one folder up.
+9|A note. Next: RULES, written between backticks (`) so it can span several lines.
+18|The rules end. They block money, ask before emails, allow the calendar, ban a phrase, and add a setting and a guide.
+20|A note for the next lines.
+21|A helper: make a fake tool with this name that writes into "log" when it runs.
+22|The tool itself (an "arrow function", a short way to write a function):
+23|write its name into the log,
+24|and give back "ran".
+26|Give the tool the right name (so the guard knows which tool it is).
+27|Give back the tool.
+30|A helper: make a guard whose pretend human always gives "answer". "...extra" adds any other settings.
+32|A test (its title says what it checks). "async" = it can wait for things.
+33|The list of tools that ran.
+34|Call send_money through a guard whose human says yes. "await" = wait for the answer.
+35|Nothing ran (block beats a human yes).
+36|The answer says BLOCKED.
+39|A test.
+40|The list of tools that ran.
+41|The human says yes, so send_email runs.
+42|It ran.
+43|Now the human says no.
+44|It didn't run again (still only one in the list).
+45|The answer says DENIED.
+48|A test.
+49|The list of tools that ran.
+50|A guard whose ask step crashes.
+51|Its call: a crash counts as "no".
+52|A human who answers the text "yes" instead of true: counts as no (only true means yes).
+53|A human who says true after waiting (async): counts as yes.
+54|Only the last one ran.
+57|A test.
+58|The list of tools that ran.
+59|A tool with no rule; the default is ask; the human says no.
+60|It didn't run.
+63|A test.
+64|The list of tools that ran.
+65|Wrap two tools at once and take them out by position.
+66|The wrapped tool keeps its name.
+67|The money tool is blocked.
+68|The calendar tool runs.
+69|Only the calendar ran.
+72|A test.
+73|Rules with a typo on line 2 must throw an error that mentions "line 2".
+76|A test.
+77|"protect: meaning" without the paid checker must throw an error that mentions origuard-pro.
+80|A test.
+81|A guard...
+82|...whose rules allow money but block over 5000, and block reading .env files...
+83|...and whose human says yes.
+85|100: allowed.
+86|"50,000" (with a comma): blocked.
+87|"lots" (not a number): blocked, to be safe.
+88|No details at all: allowed (the where rule has nothing to check).
+89|"PROD.env": blocked (capitals don't matter).
+90|The list of tools that ran.
+91|Calling with 9000: blocked.
+92|Calling with 9: it runs.
+95|A test.
+96|A guard.
+97|For each trick spelling of the banned phrase:
+98|it's caught, naming the phrase. (The last "bad" is shown if it fails.)
+100|"you are useful" is fine.
+103|A test.
+104|A guard with one reminder that has two trigger phrases. (\' = a quote mark inside the text.)
+105|A message with both triggers still gives the reminder only once.
+106|A message with neither gives none.
+108|A test.
+110|"k1ll" counts as the word "kill".
+111|"great skill" doesn't (the word is only inside another word).
+112|RULES has 4 locks, 1 setting and 1 guide.
+113|" Send Email " becomes "send_email".
+116|A test.
+117|A log file path in a new temp folder.
+118|Call the blocked money tool with amount 123456, writing to the log.
+119|Read the log.
+120|It says "blocked".
+121|But it never holds the amount (privacy).
+124|A test.
+125|A rules file path in a new temp folder.
+126|Write RULES into it.
+127|Load the guard from the file; send_money is blocked.
+130|A test.
+131|Rules: allow pay, but block if "to" contains "evil".
+132|"evil" hidden inside a nested detail is still found: blocked.
+133|A friend in a list: allowed.
+136|A test.
+137|A guard with one banned phrase.
+138|A look-alike Cyrillic "е" in "useless" is still caught.
+141|A test.
+142|Rules: anything goes, but delete_* is blocked, delete_temp is allowed. The human says no.
+143|delete_backup: blocked by the pattern.
+144|delete_temp: allowed (its own rule beats the pattern).
+145|sendEmail: "send" is a risky verb, so it asks even though the default is allow.
+146|read_file: allowed.
+147|Calling sendEmail: the human says no, so DENIED.
+150|A test.
+151|Rules: block secrets, hide emails.
+152|The email is hidden.
+153|A password in a reply is blocked.
+156|A test.
+157|Rules: catch tricks, allow emails, ban a phrase.
+158|A trick input is caught.
+159|"hello" is fine.
+160|An email whose body holds the banned phrase (trick spelling) is blocked.
+163|A test.
+164|Rules: allow emails, but only 1 per hour.
+165|The first is sent.
+166|The second is blocked.
+169|A test.
+170|Rules: replies must have the headings Summary and Answer.
+171|Both headings: fine.
+172|One missing: caught.
+109|A test.

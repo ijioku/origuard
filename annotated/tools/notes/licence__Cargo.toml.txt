@@ -1,0 +1,13 @@
+1|This package's details:
+2|its name
+3|its version
+4|the Rust edition
+6|its licence
+7|a one-line description
+8|never publish it by accident
+10|The packages it needs:
+11|ed25519-dalek: digital signatures (the wax seal)
+12|base64: writing bytes as letters
+13|serde_json: JSON
+14|the engine (for its repeated-key checker)
+15|getrandom: truly random numbers from the computer (to make new keys)

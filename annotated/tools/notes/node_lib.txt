@@ -1,0 +1,73 @@
+4|napi-rs is the toolkit that lets Rust talk to Node.js (JavaScript). This brings in its common names.
+5|The #[napi] label, which marks things JavaScript may use.
+6|Use the engine package under the short name "core".
+7|HashMap = a dictionary (JavaScript objects arrive as one).
+10|#[napi] = "JavaScript can use this" (here: as a class).
+11|The JavaScript class Engine...
+12|...holding the Rust Engine (rules + counters) inside.
+15|JavaScript can call these functions:
+16|The functions of Engine:
+18|This runs when JavaScript writes new Engine(...) (a "constructor" = the builder).
+19|Make an Engine from rule text; source (a name for error messages) is optional.
+20|No source given? Use "<text>".
+21|Read the rules...
+22|...and if they're broken, turn the mistakes into a JavaScript Error. ? stops here on error.
+23|Does the rule file ask for the meaning check?
+25|Refuse to start with a clear message (fail closed: never skip a check silently).
+27|Success: a new Engine...
+28|...holding a Rust Engine made from the rules.
+33|JavaScript may call this.
+34|May this tool run? args is an optional object like { amount: "9000" }.
+35|Turn the object (if any) into a list of (name, value) pairs.
+36|Ask the Rust engine (with rate limits) and give back "allow", "ask" or "block".
+40|JavaScript may call this.
+41|Make a tally mark for rate limits.
+42|Let Rust count it.
+46|JavaScript may call this.
+47|Check a reply: the banned thing, or null (None becomes JavaScript's null).
+48|Ask Rust, and copy the answer into JavaScript-owned text.
+52|JavaScript may call this.
+53|Which reminders does this message trigger?
+54|Ask Rust.
+58|JavaScript may call this.
+59|Is this incoming text a trick? The trick's name, or null.
+60|Ask Rust.
+64|JavaScript may call this.
+65|Hide private data; gives back a Redacted object.
+66|Ask Rust: (new text, kinds hidden).
+67|Build the object:
+68|the new text
+69|the kinds hidden, copied into JavaScript-owned text
+74|getter = JavaScript reads it like a property: engine.defaultPolicy (no brackets).
+75|The policy for unknown tools.
+76|Ask the rules.
+80|Also a property: engine.tools.
+81|Tool -> policy, as a JavaScript object.
+82|From the engine's...
+83|(rules')
+84|(tool list)
+85|(walked)
+86|(each pair copied as (tool, policy word))
+87|(gathered into a dictionary)
+93|#[napi(object)] = this becomes a plain JavaScript object { text, hidden }.
+94|What redact hands back:
+95|the new text
+96|the list of kinds hidden
+99|JavaScript may call this (a plain function, not on Engine).
+100|Find a blocked word.
+101|Ask Rust; null if none.
+105|A plain JavaScript object { locks, settings, guides }.
+106|The three counts:
+107|locks (u32 = a whole number JavaScript can hold safely)
+108|settings
+109|guides
+113|JavaScript may call this.
+114|Count the layers; settings list is optional.
+115|Ask Rust (no settings list given = an empty one).
+116|Build the object:
+117|(locks, converted to u32)
+118|(settings)
+119|(guides)
+124|JavaScript may call this.
+125|Tidy a tool name.
+126|Ask Rust.

@@ -1,0 +1,280 @@
+10|Is this character invisible? (Some characters take up no space at all; tricksters hide them inside words.)
+11|True if c is one of the characters listed on the next two lines:
+12|soft hyphen, Mongolian vowel separator, zero-width spaces/joiners, and direction marks...
+13|...word joiners, more direction marks, and the "byte-order mark".
+17|Remove invisible characters. Cow = "Clone on write": hand back the original text if nothing changes (no copy), or a new cleaned copy.
+18|If the text has any invisible character...
+19|...make a new text without them (Owned = a fresh copy we own).
+21|Otherwise hand back the original text, borrowed (no copying needed: faster).
+26|Encoded runs shorter than 16 characters are skipped (too likely to be a normal word or id).
+29|Undo at most 3 layers of disguise (like opening at most 3 nested boxes).
+30|Keep at most 16 decoded versions (so a huge trick can't make us work forever).
+33|Give back every decoded version of the text: like peeling an onion, layer by layer.
+34|All versions found so far.
+35|The current layer starts as just the text itself.
+36|Repeat up to 3 times ("_" = we don't need the loop counter):
+37|the versions found in this round
+38|for each text in the current layer:
+39|for each way it can be decoded once:
+40|if it's new, different from the original, and we have room...
+41|...remember it (a copy)...
+42|...and peel it again next round.
+46|Nothing new this round?
+47|Stop early.
+49|The new versions become the next layer.
+51|The answer: every version found.
+55|Try every decoder once on the text.
+56|The results.
+57|A helper (closure) that adds a result if there is one and it's new.
+58|If the decoder gave something...
+59|...and it differs from the text and isn't already in the list...
+60|...add it.
+64|Only if the text has a "%" (web encoding like %20)...
+65|...try the percent decoder.
+67|Only if it has "&" (HTML codes like &amp;)...
+68|...try the HTML decoder.
+70|Only if it has \u or \U (written "\\u" here because a backslash must itself be escaped in Rust text)...
+71|...try the unicode-escape decoder.
+73|Try base64 on long runs of base64 letters.
+74|Try hex on long runs of hex digits (0-9, a-f).
+75|The answer: the decoded versions.
+79|Turn bytes into text, but only if it's readable (not binary rubbish).
+80|The bytes must be valid text (UTF-8), or give up.
+81|Is every character fine?
+82|walk the characters...
+83|...no control characters, except line breaks and tabs.
+84|Give back the text only if it's fine and not just spaces (then_some = Some(text) if true, else None).
+87|One hex digit -> its value 0-15.
+88|Which byte?
+89|'0'-'9' -> 0-9
+90|'a'-'f' -> 10-15
+91|'A'-'F' -> 10-15
+92|anything else isn't a hex digit
+97|Undo web encoding: "%20" means the byte 0x20, a space.
+98|The text as bytes.
+99|The decoded bytes.
+100|Our position.
+101|Did we decode anything?
+102|Walk the bytes:
+103|a "%" with at least two more bytes after it...
+104|...and both are hex digits (h = high, l = low)...
+105|...make one byte from them (h*16 + l)...
+106|...skip all three...
+107|...note that something changed...
+108|...and go on.
+111|Otherwise copy the byte as it is.
+112|Move on.
+114|Nothing decoded?
+115|Then there's no new version.
+117|The decoded text, if it's valid text.
+121|Undo HTML codes: "&#115;" and "&#x73;" both mean "s", "&amp;" means "&".
+122|The result.
+123|What's left to read.
+124|While another "&" is found:
+125|copy the text before it
+126|move to the "&"
+127|find the ";" that ends the code, within 10 characters
+128|try to decode the code (if a ";" was found):
+129|the code between "&" and ";"
+130|"#x..." or "#X...": a hex number
+131|read it as base 16 and turn it into a character
+132|"#...": a decimal number
+133|read it and turn it into a character
+134|otherwise a named code:
+135|which name?
+136|&amp; is &
+137|&lt; is <
+138|&gt; is >
+139|&quot; is "
+140|&apos; is '
+141|&nbsp; is a space
+142|unknown name
+145|give back the character and how many bytes the code used
+147|Did it decode?
+148|yes:
+149|write the character
+150|skip the code
+152|no:
+153|write the "&" as it is
+154|and move past it
+158|Copy whatever is left after the last "&".
+159|The answer.
+163|Undo "\u0073"-style escapes (\u + 4 hex digits = one character).
+164|The text as a list of characters.
+165|A helper: is there a \uXXXX escape at position i? If so, give back its number.
+166|not enough room, or not a backslash followed by u or U...
+167|...no escape here
+169|the 4 characters after "\u"
+170|they must all be hex digits...
+171|...or no escape
+173|read them as a base-16 number
+175|The result.
+176|Position.
+177|Walk the characters:
+178|is there an escape here?
+179|Is it the first half of a "surrogate pair"? (Emoji and rare characters are written as TWO escapes, like a two-part ticket.)
+180|...then the next escape must be a valid second half:
+181|join the two halves into one character with this standard formula...
+183|...write it...
+184|...skip both escapes (12 characters)...
+185|...go on.
+188|An ordinary escape: turn it into its character:
+189|write it
+190|skip the 6 characters
+191|go on
+194|Not an escape: copy the character.
+195|Move on.
+197|The answer.
+201|Is this a base64 letter? (Base64 writes any data using 64 safe characters.)
+202|letters, digits, + / - _
+207|Find long runs of one kind of character and try to decode each run.
+208|the text
+209|a function that says which characters belong in a run
+210|a function that decodes a run (or fails)
+211|gives back the new text, or None if nothing was decoded
+212|The result.
+213|Did anything decode?
+214|Where the current run started (none yet).
+215|A helper: finish a run. If it's long enough, try to decode it:
+216|(decode only if long enough...)
+217|(...flatten turns "maybe maybe text" into "maybe text")
+219|decoded:
+220|put a space before...
+221|...the decoded text...
+222|...and a space after (so it doesn't glue onto neighbouring words)
+223|note the change
+225|not decoded: copy the run as it was
+227|For each character and its position:
+228|if it belongs in a run...
+229|...remember where the run started (only if not already in one)
+230|otherwise:
+231|if a run was going on (take = read it and clear it)...
+232|...finish it
+234|copy this character
+237|If the text ended during a run...
+238|...finish that run too.
+240|Give back the new text only if something changed.
+244|Decode base64: every 4 characters hold 3 bytes (6 bits each).
+245|Drop "=" padding at the end.
+246|An "=" in the middle, or a length that can't be base64...
+247|...isn't base64.
+249|A bit bucket: bits waiting to be turned into bytes.
+250|How many bits are in the bucket.
+251|The decoded bytes (about 3/4 of the length).
+252|For each character:
+253|what 6-bit value is it?
+254|A-Z = 0-25
+255|a-z = 26-51
+256|0-9 = 52-61
+257|+ or - = 62
+258|/ or _ = 63
+259|anything else: not base64
+261|Shift the bucket left by 6 and add the new 6 bits.
+262|Now 6 more bits are in the bucket.
+263|Once there are 8 or more...
+264|...take 8 out...
+265|...as one byte...
+266|...and keep only the leftover bits.
+269|The bytes as text, if readable.
+273|Decode hex: every 2 hex digits make one byte ("41" = "A").
+274|An odd number of digits...
+275|...can't be hex.
+277|The text as bytes.
+278|Build the bytes:
+279|take the digits two at a time,
+280|turn each pair into one byte ("?" gives up if a digit is bad),
+281|gather (one bad pair makes the whole thing None).
+282|The bytes as text, if readable.
+287|Other versions of the text: backwards, ROT13, and with stretched letters squeezed.
+288|The results.
+289|A helper: add a version if it's new and different.
+290|(if different from the text and not already there...)
+291|(...add it)
+294|Backwards.
+295|ROT13.
+296|Squeezed versions (only ones that differ).
+297|The answer.
+301|ROT13 moves every letter 13 places along the alphabet. Doing it twice gives back the original.
+302|Walk the characters:
+303|for each one:
+304|a-m: move forward 13 (a -> n)
+305|n-z: move back 13 (n -> a)
+306|anything else stays
+308|gather into text
+313|Squeeze stretched letters, keeping 1 and keeping 2 ("seeecret" -> "secret" and "seecret").
+314|The results.
+315|Once keeping 1, once keeping 2:
+316|squeeze
+317|if it changed and is new...
+318|...add it
+321|The answer (empty if nothing was stretched).
+325|Cut runs of 3+ of the same letter down to "keep" letters.
+326|The text as characters.
+327|The result.
+328|Position.
+329|Walk the characters:
+330|find where this run of the same character ends:
+331|while the character is the same...
+332|...move on
+334|how long the run is
+335|if it's 3+ long and a letter...
+336|...keep "keep" of them...
+338|...otherwise keep them all
+340|write the character n times
+341|jump to the next run
+343|The answer.
+351|Versions of the text made easier for the paid meaning model to read (at most 8).
+352|Start with the text itself.
+353|A helper: add a version if there's room, it isn't blank, and it's new.
+354|(the checks)
+355|(add it)
+358|The text made readable.
+359|For each decoded version...
+360|...made readable too.
+362|The answer.
+365|Make text plainer for a meaning model.
+366|Remove invisible characters.
+367|Count all letters.
+368|Count plain English letters.
+369|Count lookalike letters (non-English letters that fold into English ones):
+370|walk the characters,
+371|keep letters that are not plain English but fold into plain English,
+372|count them.
+374|If most letters (60% or more) are English or lookalikes...
+375|...fold lookalikes and undo number swaps inside words...
+377|...otherwise leave it (real Russian or Greek text must stay as it is).
+379|Finally join spaced-out letters.
+384|Undo number swaps only when a digit touches a letter ("d1sr3g4rd"), so real numbers stay.
+385|The text as characters.
+386|The result.
+387|For each character:
+388|a helper: is there a letter at position j (if j exists)?
+389|(look it up safely)
+390|(is it a letter?)
+392|a digit with a letter just before or just after it...
+393|...becomes the letter it stands for
+395|otherwise copy it
+398|The answer.
+403|Join "d i s r e g a r d" back into "disregard".
+404|The result pieces.
+405|Two spaces in a row mark a real gap between words: cut there first.
+406|cut the chunk at single spaces
+407|the words for this chunk
+408|a run of single letters being collected
+409|how many letters are in the run
+410|a helper: finish a run
+411|4 or more letters...
+412|...become one word
+414|fewer: keep them as separate letters (so "a b c" isn't joined by mistake)
+415|empty the run
+417|reset the count
+419|For each piece:
+420|a single letter...
+421|...joins the run
+422|count it
+424|a longer piece: finish the run...
+425|...and add the piece
+428|Finish the last run.
+429|Glue this chunk's words with spaces.
+431|Drop empty pieces.
+432|Glue everything with single spaces.

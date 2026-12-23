@@ -1,0 +1,14 @@
+1|This package's details:
+2|its name
+3|its version
+4|the Rust edition
+6|its licence
+7|never publish it by accident
+9|It builds a library:
+11|one that Node.js can load (a .node file)
+13|The packages it needs:
+14|the engine (from this repo)
+15|napi, the Rust-to-Node toolkit (version 3), with only the "napi4" level of features (works on older Node versions too)
+16|napi's helper for the #[napi] labels
+18|Packages needed only while building:
+19|napi's build helper (used by build.rs)

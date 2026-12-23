@@ -1,0 +1,8 @@
+1|[package] = this package's details, like a label on a box.
+2|its name
+3|its version (0.10.0)
+4|which edition (version of the Rust language rules) it uses
+5|a one-line description
+7|its licence
+9|don't let anyone publish it to crates.io (Rust's package shop) by accident
+11|[dependencies] = other packages it needs. Empty: the engine uses no outside code at all.

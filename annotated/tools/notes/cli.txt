@@ -1,0 +1,51 @@
+2|Load Python's tools for reading command-line words (argparse) and for exiting (sys).
+3|Path = an easy way to work with file paths.
+5|Load OriGuard itself.
+8|A dictionary: window in seconds -> its word.
+12|Check one rule file.
+13|Read the whole file as text.
+14|Try (if an error happens, jump to except):
+15|read the rules
+16|if the rules are broken (a ZenError)...
+17|...say the guard would refuse to start...
+18|...print every mistake...
+19|...and report failure.
+20|The rules loaded fine.
+22|For each tool rule:
+23|add "(pattern)" if the name has wildcards
+24|print it with its policy
+25|For each tool with where rules:
+26|for each rule (argument, operator, value, policy):
+27|print it
+28|For each rate limit:
+29|print it, with the window as a word (or as seconds if unusual)
+30|If the default is "allow", add a note that risky names still ask.
+31|Print the policy for any other tool.
+32|Print how many banned phrases and reminders there are.
+33|For each format rule:
+34|print it
+35|If anything is protected:
+36|list each kind with its action
+37|if the injection check is on...
+38|...add it to the list
+39|print the list
+41|If the engine isn't the Rust one (the pure-Python fallback)...
+42|...say tests were skipped...
+43|...and count it as fine.
+44|Run the test: lines with the Rust engine.
+45|Keep the ones that failed (r[4] = the "passed" part of each result).
+46|For each failed test:
+47|print what was expected and what happened
+48|If there were any tests at all...
+49|...print how many passed and failed.
+50|True only if nothing failed.
+54|The "origuard" command starts here. argv = the words typed (None = the real ones).
+55|Describe the command for its --help page.
+56|It has sub-commands (like "check"), and one is required.
+57|Add the "check" sub-command.
+58|It takes one or more file names.
+59|Read the words that were typed.
+60|Check every file (all must pass). The [ ] list makes sure every file is checked, even after a failure.
+61|Exit code 0 = success, 1 = failure (other programs read this).
+64|If this file is run directly (not imported)...
+65|...run main and exit with its code.

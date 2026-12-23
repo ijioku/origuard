@@ -1,0 +1,74 @@
+1|A note: this script writes THIRD-PARTY-NOTICES.md, the list of other people's code shipped inside OriGuard...
+2|...and the licence text each one asks us to pass on (like crediting a photo you use).
+3|How to use it: run it to write the file...
+4|...or run it with --check to just test the file is current (GitHub's checks do this).
+5|Bring in tools: json (read JSON data), subprocess (run other programs), sys (command-line words and exit).
+6|Path = a handy way to work with file and folder paths.
+8|ROOT = the main OriGuard folder (this file's folder, then one level up).
+9|OUT = the file we write: THIRD-PARTY-NOTICES.md in the main folder.
+10|A note: the next line lists file names that hold licence text.
+11|If a file name starts with one of these words, it counts as a licence file.
+14|A function: find every outside Rust package ("crate") that ships inside OriGuard.
+15|A note: only run-time pieces count, not build tools or test helpers.
+16|Ask Cargo to describe the whole project as JSON ("--locked" = use the exact versions in Cargo.lock)...
+17|...from the main folder, capture its output as text, and stop with an error if Cargo fails.
+18|Make a lookup table: package id -> package details.
+19|Make a lookup table of the "dependency graph" (who uses whom): id -> node.
+20|"ours" = our own packages (they have no outside source).
+21|"seen" = crates found so far. "todo" = crates still to look inside. Start with ours.
+22|Keep going while there is something left to look inside.
+23|Take one off the list and look at each crate it uses.
+24|Is this used when the program runs? (kind None = normal use, not build or test.)
+25|If yes, and we haven't seen it yet...
+26|...remember it...
+27|...and add it to the list, to look inside it later (crates use crates too).
+28|Give back every found crate except our own, sorted by name then version.
+31|A function: find the licence files inside one crate's folder.
+32|The crate's folder (where its Cargo.toml lives).
+33|Every file whose name starts with a licence word (ignoring capitals), sorted.
+36|A note: the standard MIT licence text, used when a crate didn't include its own licence file.
+48|The text ends here (the three quote marks close it). The lines above are the licence, word for word.
+51|A function: is this text the Apache 2.0 licence?
+52|Yes if it has all three tell-tale phrases.
+55|A function: build the whole notices file as text.
+56|Get the list of shipped crates.
+57|Start the file: a title and a blank line...
+58|...a short explanation of what this file is...
+59|...
+60|...the Rust standard library is inside too, and its licence...
+61|...OriGuard's own licence is separate. Then a blank line...
+62|...and the top of a table: Crate | Version | Licence.
+63|Add one table row per crate (or "see files" if no licence is listed).
+64|apache_text = one copy of the Apache text. apache_users = which crates use it.
+65|For each crate:
+66|its licence texts go here.
+67|For each licence file in the crate:
+68|read it (bad characters replaced, not crashing), trimming spaces at the ends.
+69|A note: the Apache text is the same for everyone, so it is printed once at the end.
+70|If it's the Apache licence:
+71|keep the first copy we find,
+72|and remember this crate uses it.
+73|Otherwise:
+74|keep this text to print under the crate.
+75|A note: no licence file at all? Use the MIT text with the crate's authors and source.
+76|If nothing found, not Apache, and the crate says it is MIT:
+77|list the authors, or "the <name> authors" if none are given,
+78|the crate's code address, if any,
+79|add the MIT text with a copyright line and the source.
+80|If this crate has texts to show:
+81|add a heading with its name and version,
+82|then for each text:
+83|a smaller heading with the file name, then the text in a box (```).
+84|If any crate used Apache:
+85|add one Apache section, saying which crates use it...
+86|...with the text in a box.
+87|Join all lines into one text, trim the end, add one final new line, and give it back.
+90|This part only runs when the file is started directly (not imported).
+91|Build the text.
+92|If the user asked for --check:
+93|if the file is missing or different from what we just built...
+94|...stop with an error telling how to fix it.
+95|Otherwise say it is up to date.
+96|If not checking:
+97|write the file (always with Linux-style line ends, so it is the same on every computer).
+98|Say we wrote it.

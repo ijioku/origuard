@@ -1,0 +1,791 @@
+5|Load Python's ready-made toolboxes: wildcards, JSON, maths, regular expressions (text patterns), time, and Unicode character facts.
+7|inspect (look at functions) and warnings (print a warning without stopping).
+9|Borrow "wraps" from functools.
+11|Load os (to read settings from the computer's environment).
+12|Borrow Path (file paths that work on every system).
+16|try = "attempt this block; if an ImportError happens, jump to except".
+17|If the computer setting ORIGUARD_PURE_PYTHON is "1"...
+18|...pretend the Rust engine is missing (raise = throw an error on purpose).
+19|Load the Rust engine (from this same folder: the ".").
+20|If it couldn't be loaded...
+21|...note that there is no Rust engine (None = nothing).
+23|"rust" if the Rust engine loaded, else "python".
+26|A tuple (a fixed list) of the three policy words.
+28|A dictionary: policy -> strength number (0, 1, 2), so max() can find the strictest.
+30|The old basic keywords (kept for the pure-Python engine).
+35|A fixed message, split over 3 lines (Python joins texts in brackets automatically)...
+36|(second part)
+37|(third part)
+38|The pool of helper threads for meaning checks: none yet (made when first needed).
+42|Get the helper-thread pool, making it the first time.
+43|"global" = we mean the one variable for the whole file, not a new local one.
+44|Not made yet?
+45|load Python's thread tools (only now, to save start-up time)
+46|make a pool of up to 4 workers (like 4 cashiers), named "origuard-meaning..."
+47|Give back the pool.
+50|The ZenError type: a kind of ValueError (it "inherits" from ValueError, like a child class).
+51|Nothing extra inside ("pass" = do nothing).
+55|The Rules class: the pure-Python rule notebook (same fields as the Rust Rules).
+57|__init__ runs when a new Rules is made. self = the object being made.
+59|an empty dictionary
+61|an empty dictionary
+63|unknown tools ask
+65|an empty list
+67|an empty list
+69|an empty list
+71|an empty list
+73|off
+75|off
+77|an empty list
+81|A compiled pattern (regular expression) that matches any invisible character in this list of ranges.
+86|Tidy a tool name (Python version of the Rust clean_name).
+87|Remove invisible characters, and spaces at both ends.
+88|Put a space before a capital that follows a small letter or digit ("deleteFiles" -> "delete Files").
+89|Fold lookalikes, then turn runs of spaces, -, . and / into one "_".
+93|A dictionary: wide character number -> normal character number (for the full-width range).
+94|Start the fold table as a copy of it.
+95|Add the lookalike letters (ord = a character's number):
+97|(Russian lookalikes)
+98|(more)
+99|(more)
+101|(Greek lookalikes)
+102|(more)
+104|(others; .items() turns the inner dictionary into pairs for the loop)
+108|Fold text.
+109|Lowercase, then swap characters using the fold table (translate).
+113|Basic cleanup (the _ in the name means "for inside use").
+115|fold it
+117|curly apostrophe -> straight
+119|for each short form and its full form...
+120|...replace it
+122|remove invisible characters
+124|everything that isn't a-z or 0-9 becomes a space
+126|split into words and join with single spaces
+130|Clean text for matching.
+132|Basic cleanup, then each word swapped for its full form if it is text-speak (.get(word, word) = the full form, or the word itself).
+136|A dictionary of text-speak words -> full words...
+138|(more)
+139|(more)
+141|A swap table: 0->o, 1->i, 3->e, 4->a, 5->s, 7->t.
+145|Squash text to letters only.
+147|clean, swap numbers back, remove spaces
+151|The word endings that still count as the same word.
+155|Squeeze stretched letters.
+157|A pattern "(.)\1+" = one character followed by itself again; replace the whole run with one.
+161|Clean text into words for the blocked-word check.
+163|fold
+165|! or | between letters -> i
+167|@ between letters -> a
+169|$ before a letter -> s
+171|clean, swap numbers back, split into words
+173|two empty lists: out (the result) and run (single letters being collected)
+174|for each word:
+176|a single letter?
+177|add it to the run
+178|next word
+180|the run had 2+ letters?
+181|join them into one word
+183|just one letter? (elif = "else if")
+184|keep it as it was
+186|empty the run
+187|keep the longer word
+189|a run of 2+ left at the end?
+190|join it
+191|one letter left?
+192|keep it
+194|squeeze every word (a "list comprehension": a one-line loop that builds a list)
+198|Is word the root plus an allowed ending?
+200|starts with the root, and what's left is an allowed ending
+205|Find the first blocked word in the text.
+207|clean the text into words
+209|for each blocked word:
+211|clean it the same way
+213|empty?
+214|skip it
+216|for each place the phrase could start:
+218|do all its words match there?
+219|yes: give it back
+221|nothing found: empty text
+225|A pattern for lock lines (^ = at the start; \b = end of a word).
+227|A pattern for guide lines.
+231|Count the 3 layers.
+233|the known setting names, cleaned (a set = a list with no repeats, fast to search)
+235|all counts start at 0
+237|for each line:
+239|trim spaces
+241|empty or a comment?
+242|skip it
+244|a lock?
+245|add 1 to locks
+247|a define: line?
+249|the name before "="
+250|a setting if known, else a guide
+252|a guide line?
+253|add 1 to guides
+255|give back the counts
+259|Read one when: line. Gives back (result, error message); one of them is empty.
+261|cut at the first "=" (eq is "=" if found, "" if not)
+263|no "="?
+264|error
+266|the action must look like: remind "text" (the pattern checks this)
+268|no match?
+269|error
+271|cut the triggers at commas and clean each
+273|drop empty ones
+275|none left?
+276|error
+278|success: (phrases, the text inside the quotes), no error
+282|The pattern for "where" conditions: a name, an operator, then a value.
+284|The pattern for one quoted item in a list.
+288|Read a list of quoted patterns.
+289|empty result, position 0, and the text trimmed
+290|while text is left:
+291|try to match one quoted item here
+292|not a quoted item?
+293|not a list
+294|save the item without its quotes ([1:-1] = cut first and last character)
+295|move past it
+296|the list, or None if empty
+301|Split one argument value into its items.
+302|cut at , ; and line breaks, and trim spaces, quotes and brackets off each piece
+303|drop empty ones
+304|the items, or one empty item
+308|Is this a "fence" character a middle star may not jump over?
+309|slashes, @, #, ?, :, spaces, or control characters (category "Cc")
+313|Cut a wildcard pattern into pieces.
+314|empty list, position 0
+315|while pattern is left:
+316|this character
+317|move on
+318|a star?
+319|unless the last piece is also a star...
+320|...add a star
+321|an opening bracket?
+322|look ahead from here
+323|skip a "!"
+324|(skip)
+325|skip a "]" at the start
+326|(skip)
+327|find the closing "]"
+328|(move on)
+329|none found?
+330|treat "[" as a plain character
+331|otherwise:
+332|the whole [set] is one piece
+333|continue after it
+334|a question mark?
+335|it matches one character
+336|anything else:
+337|a plain character
+338|give back the pieces
+342|The strict allow-list match (same rules as the Rust version).
+344|decode web-encoded dots and slashes
+345|any ".." folder step?
+346|never allowed
+347|cut the pattern into pieces
+348|the number of the last piece
+350|A small helper inside: does one character fit one (non-star) piece?
+351|the piece's kind and value
+352|"?"
+353|fits anything
+354|a plain character
+355|must be the same
+356|a [set]: let fnmatch decide
+357|the row of true/false boxes: 0 pieces fit, the rest not yet
+358|leading stars can match nothing:
+359|(so they fit too)
+360|for each character of the text:
+361|the next row
+362|for each piece:
+363|a star:
+364|it matches nothing, or swallows c (a middle star may not swallow a fence)
+365|other pieces:
+366|the earlier pieces fit and this one fits c
+367|this row becomes the current one
+368|fits only if all pieces fit the whole text
+373|Read a number (fails with an error if it's not a plain, finite number).
+374|wide digits -> normal, then trim
+375|any non-English characters?
+376|error (!r shows the text with quotes)
+377|read it as a decimal number (Python's float also throws an error if it can't)
+379|not a real, finite number (nan or infinity)?
+380|error
+381|give back the number
+385|Read one where condition.
+386|match the pattern
+387|no match?
+388|error
+389|the name (cleaned), the operator (lowercase), the value (trimmed)
+390|a pattern operator?
+391|try reading a list of patterns
+392|more than one?
+393|success with the list
+395|the value has matching quotes around it?
+396|take what's inside
+397|otherwise
+398|keep it as it is
+400|a number operator?
+401|try to read it as a number:
+402|(read it)
+403|if that fails...
+404|...error
+405|success: (name, operator, value), no error
+409|Does one where condition fit the call's arguments? kwargs = the arguments as a dictionary.
+410|unpack the condition into its three parts
+412|the argument's value (none yet)
+413|was the argument found?
+414|for each argument name and value:
+415|the same name, once cleaned?
+416|take its value and note it was found
+417|stop looking
+419|missing?
+420|number rules and "not" rules count as matched (fail closed); others don't
+422|a pattern rule?
+423|remove invisible characters and lowercase
+424|the pattern(s) as a lowercase list (isinstance checks whether it's already a list)
+426|helper: does an item fit any pattern?
+427|(any pattern fits)
+429|helper: does an item fit any allowed pattern (strict)?
+430|(any fits)
+431|"matches" (a block-list)?
+432|the whole value or any item fits
+433|"not matches" (an allow-list): fires unless every item fits
+435|a number rule?
+436|try:
+437|read the value as a number (commas dropped)
+438|unreadable...
+439|...counts as matched (fail closed)
+440|>?
+441|(compare)
+442|>=?
+443|(compare)
+444|<?
+445|(compare)
+446|the only one left: <=
+448|lowercase the argument
+449|lowercase the rule's value
+450|contains?
+451|is it inside?
+452|==?
+453|identical?
+454|!=?
+455|different?
+456|anything else: no match
+460|Does the name have wildcard characters?
+461|true if any of * ? [ is in it
+465|The risky verbs (same list as the Rust engine)...
+466|(money words)
+467|(sending words)
+468|(running and installing words)
+469|(stopping words)
+473|Does the tool name hold a risky verb?
+475|three boxes: the words, the word being built, the last character
+476|for each character:
+477|not an English letter or digit?
+478|finish the word
+479|start a new one
+480|next character
+481|a capital right after a small letter?
+482|finish the word
+483|start a new one
+484|add the character, lowercased
+485|remember it
+486|finish the last word
+488|risky if any word is a form of any risky verb (also without a final "e": "deleting")...
+489|(a loop over every word and every verb)
+495|The words that all mean "destroy".
+498|Does a "delete_*"-style rule also catch this tool as a "destroy" cousin?
+499|ends with "_*"?
+500|the stem is the rest
+501|ends with "*"?
+502|the stem is the rest
+503|otherwise
+504|not this kind of rule
+505|the stem isn't a destroy word?
+506|not this kind of rule
+507|any "_"-separated word is a destroy word...
+508|...or, with no "_", the name starts with a destroy word of 4+ letters
+511|The policy for a tool name, before where rules.
+512|tidy the name
+513|its own rule?
+514|that wins
+516|all pattern rules that fit (or catch it as a destroy cousin, for ask/block rules)...
+517|(the test)
+518|any found?
+519|the strictest (max by strength)
+521|default is allow but the name sounds risky?
+522|ask anyway
+523|otherwise the default
+527|Every where rule that applies to this tool.
+528|for each tool (or pattern) with where rules:
+529|this tool, or a pattern that fits it?
+530|hand out its rules one by one ("yield" makes this a generator: it gives items as they are asked for)
+534|The first banned phrase, or "".
+536|remove invisible characters
+537|check the text as it is
+538|found something, or no banned phrases at all?
+539|give back the result
+540|for each decoded and squeezed version:
+541|check it
+542|found?
+543|give it back
+544|nothing found ("")
+548|Every decoded version, up to 3 layers (same as Rust decoded).
+549|the versions found, and the current layer
+550|up to 3 rounds:
+551|this round's new versions
+552|for each text in the layer:
+553|for each way it decodes once:
+554|new, different, and room left (max 16)?
+555|remember it
+556|peel it again next round
+557|nothing new?
+558|stop
+559|next layer
+560|the answer
+563|A ROT13 swap table: each letter in the first row becomes the letter below it in the second row...
+564|(the second row)
+569|The forms of a banned phrase.
+570|start with the phrase
+571|for its backwards ([::-1] = reverse) and ROT13 forms, cleaned:
+572|new and not empty?
+573|add it
+574|the answer
+578|Squeezed versions.
+579|the results
+580|keeping 1, then 2:
+581|squeeze
+582|changed and new?
+583|add it
+584|the answer
+587|Cut runs of 3+ of the same letter down to "keep".
+588|the result pieces, and the position
+589|while text is left:
+590|find where this run ends:
+591|(while it's the same character)
+592|(move on)
+593|the run's length
+594|write the character "keep" times if it's a stretched letter, else as many times as it appeared
+595|jump to the next run
+596|glue the pieces
+599|Try every decoder once (same as Rust decoded_once).
+600|the results
+602|helper: add a result if there is one and it's new
+603|(the test)
+604|(add it)
+605|has "%"?
+606|try percent decoding
+607|has "&"?
+608|try HTML codes
+609|has \u or \U?
+610|try unicode escapes
+611|try base64 on long runs of base64 characters (lambda = a tiny one-line function)
+612|try hex on long runs of hex digits
+613|the answer
+616|Turn bytes into readable text, or None.
+617|try:
+618|read the bytes as text
+619|not valid text?
+620|nothing
+621|no control characters (except line breaks and tabs)?
+622|the text, if fine and not blank
+625|The characters that are hex digits.
+628|Undo %20-style web encoding.
+629|the text as bytes
+630|result bytes, position, and "changed?"
+631|while bytes are left:
+632|a "%" (byte 37) followed by two hex digits?
+633|turn the two digits into one byte
+634|skip three
+635|note the change
+636|go on
+637|otherwise copy the byte
+638|move on
+639|nothing changed?
+640|no new version
+641|try:
+642|the decoded text
+643|not valid text?
+644|nothing
+647|The named HTML codes.
+650|Undo HTML codes like &#115; and &amp;.
+651|result pieces, and what's left
+652|while there's an "&":
+653|where it is
+654|copy the text before it
+655|move to it
+656|find the ";" after it
+657|the decoded character (none yet)
+658|a ";" within 10 bytes?
+659|the code between & and ;
+660|its number (none yet)
+661|#x... = a hex number
+662|(read it)
+663|#... = a decimal number
+664|(read it)
+665|a known name?
+666|(use it)
+667|a valid character number (not too big, not half of a pair)?
+668|turn it into the character
+669|decoded?
+670|write it
+671|skip the code
+672|otherwise:
+673|write "&" as it is
+674|move past it
+675|copy the rest
+676|glue the pieces
+679|Undo \u0073-style escapes.
+680|helper: the number of a \uXXXX escape at position i, or None
+681|no room, or not a backslash + u?
+682|none
+683|the 4 characters after \u
+684|their number, if they're all hex digits
+685|result pieces, and the position
+686|while text is left:
+687|an escape here?
+688|yes:
+689|the first half of a pair?
+690|read the next escape
+691|a valid second half?
+692|join the halves into one character
+693|skip both
+694|go on
+695|a normal (not second-half) escape?
+696|write its character
+697|skip it
+698|go on
+699|not an escape: copy the character
+700|move on
+701|glue the pieces
+704|Find long runs of one kind of character and decode each.
+705|result pieces, "changed?", and where the run started
+707|helper: finish a run
+708|"nonlocal" = changed belongs to the outer function
+709|decode it if 16+ long
+710|decoded?
+711|write it with spaces around
+712|note the change
+713|otherwise
+714|write the run as it was
+715|for each character and its position:
+716|belongs in a run?
+717|no run started yet?
+718|start one here
+719|otherwise:
+720|a run was going?
+721|finish it
+722|no run now
+723|copy the character
+724|a run at the very end?
+725|finish it
+726|the new text if anything changed, else None
+729|The base64 alphabet: character -> value 0-61.
+730|plus the 4 symbols (both standard and web-safe forms).
+733|Decode base64.
+734|drop "=" padding
+735|"=" in the middle, or an impossible length?
+736|not base64
+737|the bit bucket, its size, and the bytes
+738|for each character:
+739|add its 6 bits to the bucket (a bad character throws a KeyError)
+740|6 more bits
+741|8 or more?
+742|take 8 out
+743|as one byte
+744|keep the leftover bits
+745|the text, if readable
+748|Decode hex.
+749|odd length?
+750|not hex
+751|turn pairs of digits into bytes, and give back the text if readable
+754|Check one version of the text against every banned phrase (simple, one by one).
+756|the cleaned text with spaces at both ends
+758|the same with number swaps undone
+760|the text squashed
+761|for each banned phrase:
+762|for each form of it:
+764|found as whole words, plain or un-leeted?
+765|give it back
+767|a 2+ word phrase found squashed?
+768|give it back
+769|nothing found
+773|Save a tool rule, keeping the stricter one.
+775|the rule already saved (or None)
+777|none yet, or the new one is stricter?
+778|save the new one
+782|Remove an end-of-line comment.
+784|not inside quotes
+785|for each character and its position:
+786|a quote mark?
+787|flip "inside quotes"
+790|a "#" outside quotes, with a space before it, and not right after "keyword:"?
+791|keep only the text before it
+792|no comment: the whole line
+796|THE PYTHON READER: rule text -> a Rules object (or a ZenError listing every mistake).
+798|an empty notebook
+800|no mistakes yet
+802|for each line, with its number starting at 1:
+804|trim spaces
+806|empty or a comment?
+807|skip it
+809|remove an end-of-line comment
+811|a never_do: line?
+813|the part after "never_do:", trimmed
+815|keep only the part before any "|"
+817|a rate limit?
+818|the pure-Python engine can't do rate limits: it's an error (fail closed)...
+819|(rest of the message)
+820|next line
+822|has an "="?
+823|cut at the LAST "=" (rpartition): left side and policy
+825|was that "=" part of ==, !=, >= or <=?
+826|then there's no policy written
+827|no "=" at all:
+828|no policy written
+830|no where condition yet
+831|split at the word "where" (any case), at most once
+832|the tool name is the part before it, cleaned
+833|tidy the policy word
+835|no tool name?
+836|error
+837|next line
+839|a where part was found?
+840|read it
+841|a mistake in it?
+842|error
+843|next line
+845|no policy written?
+846|block (fail closed)
+848|an unknown policy word?
+849|error with a helpful hint...
+850|(rest of the message)
+851|and block meanwhile
+853|a where rule?
+854|add (name, op, value, policy) to this tool's list (setdefault makes the list if it's new; * unpacks the 3 parts)
+855|a plain rule:
+856|save it, keeping the stricter
+858|a never_say: line?
+860|clean the phrase
+862|anything left?
+863|add it to the banned list
+865|a when: line?
+867|read it
+869|a mistake?
+870|error
+872|fine:
+873|save it
+875|protect: or format:?
+876|the pure-Python engine can't do these: error (fail closed)...
+877|(rest of the message)
+879|a default line?
+881|the part after "=", tidied
+883|a real policy?
+884|set the default
+886|otherwise:
+887|error
+889|lines the guard ignores?
+890|skip
+892|looks like a keyword but isn't one?
+894|the word before ":"
+895|error with a hint
+897|any mistakes?
+898|refuse: raise ONE ZenError listing them all
+900|give back the notebook
+903|Readable versions of the text for the meaning model (the """ text below is its help text, a "docstring").
+907|no Rust engine?
+908|just the text itself
+909|ask Rust, and turn the answer into a Python list
+912|Check a licence key (help text below).
+919|no Rust engine?
+920|refuse (fail closed)
+921|ask Rust; get the 4 parts (id_ has a _ because "id" is a built-in Python name)
+922|give them back as a dictionary
+926|The default way to ask a human.
+928|print which tool
+930|for each detail:
+931|print it, with hidden codes made visible
+933|try:
+934|ask, and only exactly "yes" counts
+935|input closed, or Ctrl+C pressed?
+936|that's a no
+940|Make hidden terminal codes visible (so nothing can hide in the approval question).
+942|keep printable characters and line breaks/tabs; show others as codes like \x1b
+946|The Guard class: the lock around your tools.
+950|The builder (runs on Guard(...)). Everything after path has a default value, so it's optional.
+951|(meaning checker settings: the checker, how long to wait (0.3 s), and the score that counts as "stop" (0.5))
+953|a path given?
+954|read the file
+955|use the path as the name
+957|otherwise:
+958|the name is "<text>"
+960|read the rules with the Python reader (it uses Rust if available)
+962|also keep a Rust Engine ready, if Rust is available
+964|who to ask
+966|where to log
+968|protect: meaning in the rules, but no checker given?
+969|refuse to start (fail closed)
+970|keep the checker only if the rules ask for it
+971|keep the time limit
+972|keep the score limit
+976|Ask the meaning checker. Gives back "" (fine) or why it stopped.
+977|no checker?
+978|fine
+979|hand the job to a helper thread (so we can time it out)
+980|try:
+981|wait for the score, at most meaning_timeout seconds, and read it as a number
+982|any problem (error, timeout, not a number)...
+983|...counts as stopped (fail closed)
+984|not a real number, or the score is too high?
+985|stopped
+986|fine
+989|May this tool run? (kwargs = the call's arguments)
+990|first the word rules
+992|a meaning checker, not already blocked, and there are arguments?
+993|join the argument values into one text
+994|the checker stops it, and the meaning policy is stricter?
+995|use the meaning policy
+996|the answer
+999|The policy from the rules alone.
+1001|Rust available?
+1002|turn the arguments into (name, text) pairs (or None)
+1003|ask Rust
+1005|pure Python: start with the base policy
+1008|any banned phrase in the arguments (all joined)?
+1009|block
+1011|arguments given?
+1012|for each where rule that applies to this tool:
+1013|does it fit the arguments?
+1014|is it stricter?
+1015|use it
+1016|the answer
+1019|Write one audit-log line.
+1021|no log file?
+1022|do nothing
+1024|the entry: time (as text), tool...
+1025|...outcome, and the sorted argument NAMES only
+1027|open the file for adding ("a" = append); "with" closes it automatically afterwards
+1028|write the entry as one JSON line
+1031|THE MAIN STEP. **kwargs = "all named arguments, collected into a dictionary".
+1033|tidy the name
+1035|the policy
+1037|block?
+1038|refuse
+1040|ask?
+1042|try:
+1043|ask the human
+1045|is the answer an unfinished async one (a promise, not a real answer)?
+1046|if it can be closed...
+1047|...close it (tidy up)
+1048|warn the programmer what to use instead...
+1049|(rest of the warning)
+1050|and count it as no
+1051|yes only if the answer is "truthy" (True, or a non-empty value)
+1052|any error...
+1053|...means no
+1055|not approved?
+1056|refuse
+1058|log the approval
+1060|allowed:
+1061|log it
+1063|count the use for rate limits
+1064|only now run the tool, with its arguments
+1067|The same for async code (code that waits without freezing). "async def" makes it awaitable.
+1068|tidy the name
+1069|the policy
+1070|block?
+1071|refuse
+1072|ask?
+1074|try:
+1075|ask the human
+1076|an async answer?
+1077|wait for it (await)
+1078|yes only if truthy
+1079|any error...
+1080|...means no
+1081|not approved?
+1082|refuse
+1083|log the approval
+1084|allowed:
+1085|log it
+1086|count the use
+1087|run the tool
+1089|an async tool?
+1090|wait for its result
+1091|give back the result
+1094|Count one use (Rust only).
+1095|Rust available?
+1096|count it
+1099|Log a refusal and build the message the AI sees.
+1100|log it
+1101|blocked?
+1102|the blocked message
+1103|otherwise the denied message
+1106|Wrap several tools.
+1108|wrap each one (a list comprehension)
+1111|Wrap one tool.
+1112|an async tool?
+1114|@wraps is a "decorator": it copies the original's name and help text onto the new function
+1115|the guarded async version
+1116|calls acall and waits for it
+1117|use it
+1120|the decorator again (for normal tools)
+1122|the guarded version
+1123|calls call
+1125|use it
+1128|Check a reply. Gives back (ok, phrase).
+1130|Rust available?
+1131|ask Rust
+1132|otherwise:
+1133|ask the pure-Python check
+1134|nothing found by the word rules?
+1135|ask the meaning checker too
+1136|ok = nothing found
+1139|Hide private data.
+1141|no Rust?
+1142|nothing to hide (protect: needs Rust)
+1143|ask Rust
+1144|give back the new text and a list of kinds
+1148|Check incoming text for tricks.
+1149|no Rust?
+1150|fine (protect: needs Rust)
+1151|ask Rust; if fine, ask the meaning checker ("or" = try the next one if the first is empty)
+1152|ok = no trick found
+1155|Which reminders does this message trigger?
+1157|Rust available?
+1158|ask Rust
+1160|pure Python: clean the message, spaces at both ends
+1162|the reminders found
+1164|for each when: rule (its phrases and its reminder text):
+1166|any phrase found, and not already added?
+1167|add it
+1169|the answer
+1173|If Rust is available, swap the module's functions for fast Rust-backed ones:
+1175|keep the Python versions in a dictionary (for comparison tests)...
+1176|(more of them)
+1179|the Rust-backed parse_rules
+1181|try:
+1182|ask Rust; unpack the 10 parts it hands back
+1183|a ValueError from Rust (broken rules)?
+1184|raise it as a ZenError ("from None" hides the inner error details)
+1186|an empty Python notebook
+1187|fill in three fields at once
+1188|the where rules, each turned into a tuple
+1189|the reminders
+1190|the protect kinds
+1191|the rate limits
+1192|injection on/off
+1193|the formats
+1194|the meaning setting
+1195|give back the notebook
+1198|Rust-backed clean_name
+1199|(ask Rust)
+1201|Rust-backed clean_text
+1202|(ask Rust)
+1204|Rust-backed squash
+1205|(ask Rust)
+1208|Rust-backed find_word
+1209|(ask Rust, with every word as text)
+1212|Rust-backed classify
+1213|ask Rust; unpack the three counts
+1214|give them back as a dictionary

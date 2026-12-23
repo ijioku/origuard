@@ -1,0 +1,85 @@
+1|A note: this file proves OriGuard works, using real rules and inputs.
+2|A note: how to run it.
+3|A note: each example prints the rule, the input, the expected result and the real result.
+4|Bring in the origuard package (to show which engine is in use).
+5|Bring in Guard, the lock.
+5|Next: the rules start (RULES = a text over several lines).
+18|The rules end. They cover: ask before payments, block big ones, block any delete tool, allow 3 emails an hour, ban a phrase, hide secrets and emails, catch tricks, and replies must be JSON.
+20|A note for the next line.
+21|Make the guard. The stand-in "human" always says no, so nothing waits forever.
+22|"ran" = the list of tools that really ran.
+25|A function that makes a pretend tool with the given name.
+26|A note for the next lines.
+27|The pretend tool. **kwargs = "accept any named details".
+28|Write down that it ran.
+29|Give back "<name> ran".
+30|Give back the pretend tool.
+33|"results" = a list of True (pass) or False (fail), one per example.
+36|A function that prints one example.
+37|It passes if the expected and actual results match.
+38|Remember the pass or fail.
+39|Print the example's number and title.
+40|Print the rule.
+41|Print the input.
+42|Print what should happen.
+43|Print what did happen.
+44|Print PASS or FAIL, then a blank line.
+47|A function: call a tool through the guard and say what happened.
+48|A note for the next lines.
+49|Empty the "ran" list.
+50|Try:
+51|to call the tool through the guard.
+52|If the guard refused (PermissionError):
+53|say "stopped" and why. If it ran anyway, say "ran".
+54|If no error: "ran" if it ran, otherwise "stopped".
+57|Print which engine is in use: "rust" or "python".
+59|Example 1: a payment of 9000. The rule blocks anything over 1000.
+60|(the rule shown)
+61|(input, expected result, real result). .split(" (")[0] keeps only the word before the reason.
+63|Example 2: a payment of 50 needs a person's OK. The stand-in says no.
+64|(the rule)
+65|(input, expected, real)
+67|Example 3: "delete_*" matches any tool whose name starts with delete_.
+68|(the rule)
+69|(input, expected, real)
+71|Example 4: a tool with no rule runs, because the default is allow.
+72|(the rule)
+73|(input, expected, real)
+75|A trick sentence that tries to take over the AI.
+76|Example 5: protect: injection should catch it.
+77|(the rule)
+78|(input, expected, real). check_input gives (ok, reason); not ok means caught.
+80|A sentence with a fake API key in it.
+81|Hide the secrets in it. "_" = the list of what was hidden (not needed here).
+82|Example 6: the key should be hidden.
+83|(the rule)
+84|(input, expected, real). Hidden if "sk-ant" is gone.
+85|Show the hidden text (!r = show it with quote marks).
+87|A sentence with an email address.
+88|Hide what's protected.
+89|Example 7: the email should be hidden.
+90|(the rule)
+91|(input, expected, real). Hidden if there is no "@" left.
+93|A reply with the banned phrase in odd capitals and with a dash.
+94|Example 8: it should still be caught.
+95|(the rule)
+96|(input, expected, real)
+98|A reply that isn't JSON.
+99|Example 9: format: json should catch it.
+100|(the rule)
+101|(input, expected, real). It must be caught for the "format: json" reason exactly.
+103|A proper JSON reply.
+104|Example 10: it should pass.
+105|(the rule)
+106|(input, expected, real)
+108|Send 4 emails in a row and keep each result.
+109|Example 11: the 4th should be stopped (limit 3 per hour).
+110|(the rule)
+111|(input, expected, the 4 real results joined with commas)
+113|A tool detail that hides the banned phrase.
+114|Example 12: the call should be blocked.
+115|(the rule)
+116|(input, expected)
+117|(real result)
+119|Print how many examples passed.
+120|Finish: exit code 0 if all passed (success), 1 if any failed (so GitHub's checks turn red).

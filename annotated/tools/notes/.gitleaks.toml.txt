@@ -1,0 +1,5 @@
+2|[extend] = start from gitleaks' normal rules (gitleaks is a tool that searches code for leaked passwords and keys):
+3|yes, use the defaults
+5|[allowlist] = places to skip:
+6|why: the red-team tests hold FAKE keys on purpose
+7|skip this one test file (''' ''' = text taken exactly as written)
