@@ -73,8 +73,9 @@ fn attacks_on_keys_are_refused() {
     assert!(!ok(&key.replacen("OG1.", "OG2.", 1)));
     assert!(!ok(""));
     assert!(!ok("OG1..."));
-    // no trusted public keys at all: nothing works (the shipped state until the owner adds one)
+    // no trusted public keys at all: nothing works
     assert!(check_with(&key, &[], DAY_2026_12_15).is_err());
+    // a key signed by anyone but the owner fails against the built-in keys
     assert!(check(&key, DAY_2026_12_15).is_err());
 }
 
@@ -119,4 +120,30 @@ fn more_attacks_on_keys() {
         .allows("audit"));
     // a public key that is junk, or the wrong length, is ignored rather than trusted
     assert!(check_with(&key, &["junk", "AAAA"], DAY_2026_12_15).is_err());
+}
+
+// The built-in owner keys must each be a real Ed25519 public key: a typo would quietly switch every paid
+// feature off, so catch it here instead
+#[test]
+fn built_in_public_keys_are_real_keys() {
+    // at least one owner key is built in
+    assert!(!PUBLIC_KEYS.is_empty());
+    for pk in PUBLIC_KEYS {
+        // base64 that turns into exactly 32 bytes
+        let bytes = B64.decode(pk).expect("public key is not base64");
+        let bytes: [u8; 32] = bytes.try_into().expect("public key is not 32 bytes");
+        // and those bytes are a valid point on the curve
+        assert!(VerifyingKey::from_bytes(&bytes).is_ok(), "public key is not valid");
+    }
+    // no key is listed twice
+    let mut seen = std::collections::HashSet::new();
+    assert!(PUBLIC_KEYS.iter().all(|k| seen.insert(*k)));
+}
+
+// A key signed by a stranger, with the owner's plan and every feature written in, is still refused
+#[test]
+fn a_strangers_owner_key_is_refused_by_the_built_in_keys() {
+    let (secret, _public) = pair();
+    let key = sign(&secret, "x1", "Mallory", "owner", &[], "2099-01-01").unwrap();
+    assert!(check(&key, DAY_2026_12_15).is_err());
 }

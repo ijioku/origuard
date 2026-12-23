@@ -13,9 +13,12 @@ use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde_json::{json, Value};
 
-/// The owner's public keys (base64). Only keys signed by one of these are accepted. Empty until the owner
-/// makes a key pair with `origuard-licence keygen` and adds the public half here, so no key works before that.
-pub const PUBLIC_KEYS: &[&str] = &[];
+/// The owner's public keys (base64). Only keys signed by one of these are accepted.
+/// The matching private key stays on the owner's own computer and is never committed.
+pub const PUBLIC_KEYS: &[&str] = &[
+    // Dozen's key, made with `origuard-licence keygen` on his PC on 23 Dec 2026
+    "oop7LTxjXH8yeUxyMflY0z2SUE4hLmmsBK5RAekDrwA",
+];
 
 const PREFIX: &str = "OG1.";
 

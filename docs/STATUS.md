@@ -62,8 +62,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
    - Basic MCP guard stays free (owner, 15 Dec); only its extras (approvals, dashboards, audit) are paid.
      It refuses JSON with a repeated key and any line it can't read strictly (fail closed).
    - Signed licence keys: done in `licence/` (`origuard-licence keygen | sign | check`, Ed25519, offline).
-     `PUBLIC_KEYS` is empty until the owner runs keygen on their own computer and adds the public key, so
-     no key works yet. The private key must never be committed. Nothing uses keys yet (origuard-pro next).
+     `PUBLIC_KEYS` holds Dozen's public key since 23 Dec 2026 (keygen run on his PC), so keys he signs now work.
+     The private key stays on his PC and must never be committed. A test checks every built-in key is a real key.
    - Security scanners in CI (`security` job): cargo audit, bandit, pip-audit, npm audit, gitleaks.
    - Slack or phone approvals
    - rule packs
