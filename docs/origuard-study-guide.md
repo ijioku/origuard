@@ -58,7 +58,7 @@ See the full standalone second-agent example in `origuard/examples/support_bot.p
 - **Tool names, not tool internals:** OriGuard locks by tool name. A generic `run_shell` tool can do anything — keep it `block` or `ask`.
 - **No per-argument conditions yet:** e.g., *"allow refunds under ₦5,000, ask above"* is not built yet.
 - **Synonyms & other languages:** `never_say:` and `find_word()` catch spelling tricks (`k1ll`, `use less`, `u r useless`), not every synonym (`worthless`) or every language. Real safety is `never_do:` (blocking dangerous actions).
-- **Status:** Source-available under FSL-1.1-ALv2 (see LICENSE); paid features under the commercial licence (see COMMERCIAL-LICENSE.md).
+- **Status:** Source-available under PolyForm Perimeter 1.0.0 (see LICENSE); paid features under the commercial licence (see COMMERCIAL-LICENSE.md).
 
 ---
 

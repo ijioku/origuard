@@ -1,0 +1,67 @@
+# Second, free test service for OriGuard (Azure Pipelines), so a busy GitHub Mac never blocks a merge.
+# It runs the same test steps as .github/workflows/build.yml on Linux, Mac and Windows.
+
+trigger:                      # run when something is pushed...
+  branches:                   # ...to these branches only
+    include: [main]           # main, the same as the GitHub workflow
+
+pr:                           # also run on every pull request
+  branches:                   # whatever branch the pull request targets
+    include: ['*']            # any branch
+
+strategy:                     # run the same job on several machines
+  matrix:                     # one row per machine type
+    linux:                    # the Linux row
+      image: ubuntu-latest    # Microsoft's free Linux machine
+    mac:                      # the Mac row (the reason this file exists)
+      image: macOS-latest     # Microsoft's free Mac machine
+    windows:                  # the Windows row
+      image: windows-latest   # Microsoft's free Windows machine
+
+pool:                         # where the job runs
+  vmImage: $(image)           # use the machine named in the row above
+
+steps:                        # the steps, in order
+  - checkout: self            # copy the OriGuard code onto the machine
+
+  - task: UsePythonVersion@0  # pick a Python version
+    inputs:                   # settings for that step
+      versionSpec: '3.12'     # Python 3.12, the same as GitHub
+
+  - task: UseNode@1           # pick a Node.js version
+    inputs:                   # settings for that step
+      version: '22.x'         # Node 22, the same as GitHub
+
+  - bash: rustup update stable && rustup default stable   # make sure the newest stable Rust is ready
+    displayName: Rust toolchain                            # the name shown on the results page
+
+  - bash: python scripts/third_party_notices.py --check   # check the list of outside code is up to date
+    displayName: Third-party notices are up to date        # name on the results page
+    condition: eq(variables['Agent.OS'], 'Linux')          # only on Linux, the same as GitHub
+
+  - bash: cargo test -p origuard-core -p origuard-gatekeeper -p origuard-mcp -p origuard-licence   # run the Rust tests
+    displayName: Rust engine and gatekeeper tests                                                  # name on the results page
+
+  - bash: cargo build --release -p origuard-gatekeeper    # build the gatekeeper program
+    displayName: Build the gatekeeper program              # name on the results page
+
+  - bash: |                                                # several commands in one step
+      python -m pip install maturin pytest                 # tools to build and test the Python package
+      python -m pip install -e .                           # build and install OriGuard with the Rust engine
+      python -c "import origuard, sys; print(origuard.ENGINE); sys.exit(origuard.ENGINE != 'rust')"   # fail if the Rust engine didn't load
+    displayName: Build the Python package with the Rust engine   # name on the results page
+
+  - bash: python -m pytest -q                              # Python tests with the Rust engine
+    displayName: Python tests (Rust engine, plus Rust-vs-Python comparison)   # name on the results page
+
+  - bash: ORIGUARD_PURE_PYTHON=1 python -m pytest -q       # the same tests with the pure-Python fallback
+    displayName: Python tests (pure-Python fallback)       # name on the results page
+
+  - bash: python examples/proof.py                         # worked examples that show each guardrail working
+    displayName: Worked examples                           # name on the results page
+
+  - bash: |                                                # several commands in one step
+      npm run build                                        # build the JavaScript / TypeScript package
+      npm test                                             # run its tests
+    workingDirectory: bindings/node                        # run inside the Node package folder
+    displayName: JavaScript / TypeScript tests             # name on the results page

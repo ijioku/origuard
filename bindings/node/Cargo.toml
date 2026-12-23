@@ -2,8 +2,8 @@
 name = "origuard-node"
 version = "0.10.0"
 edition = "2021"
-# Free except for competing products; becomes Apache 2.0 two years after each release (see LICENSE)
-license = "FSL-1.1-ALv2"
+# Free except for competing products (PolyForm Perimeter 1.0.0, see LICENSE)
+license = "LicenseRef-PolyForm-Perimeter-1.0.0"
 publish = false
 
 [lib]

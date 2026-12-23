@@ -1,0 +1,11 @@
+# Backup Mac tests on Codemagic. Unused until Dozen signs up (see docs/CI-SETUP.md); it does nothing on GitHub.
+workflows:                            # the workflows this file defines
+  mac-test:                           # one workflow: the Mac tests
+    name: OriGuard Mac tests          # name on Codemagic's results page
+    instance_type: mac_mini_m2        # the Mac machine the free plan offers
+    max_build_duration: 60            # stop after 60 minutes so free minutes aren't wasted
+    triggering:                       # when to run
+      events: [push, pull_request]    # on every push and pull request
+    scripts:                          # the steps, in order
+      - name: OriGuard tests          # name on the results page
+        script: bash scripts/ci_test.sh   # the shared test script
