@@ -577,3 +577,66 @@ class FormatTests(unittest.TestCase):
         g = Guard(text="format: json")
         self.assertEqual(g.check_text('{"ok": true}'), (True, ""))
         self.assertEqual(g.check_text("Sure! here it is"), (False, "format: json"))
+
+
+# The scope profile's log lines: which scope each call was checked against, never the values
+@unittest.skipUnless(origuard.ENGINE == "rust", "protect: needs the Rust engine")
+class ScopeLogTests(unittest.TestCase):
+    # rules for a team allowed to test one website and one network
+    RULES = 'default = allow\nprotect: scope "App.Client.com", "10.20.0.0/16"\n'
+
+    # read every line of a log file as JSON
+    def lines(self, path):
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f.read().splitlines()]
+
+    # a call inside the scope runs, and its log line names the scope and says "inside"
+    def test_inside_call_is_logged_with_its_scope(self):
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        g = Guard(text=self.RULES, audit_log=path)
+        g.call("http_get", lambda url: "page", url="https://app.client.com/login")
+        line = self.lines(path)[0]
+        self.assertEqual(line["outcome"], "allowed")
+        # the list is shown as written in the rule, in small letters
+        self.assertEqual(line["scope"], ["app.client.com", "10.20.0.0/16"])
+        self.assertEqual(line["scope_check"], "inside")
+
+    # a call outside the scope is blocked, logged as "outside", and the agent is told why
+    def test_outside_call_is_blocked_logged_and_explained(self):
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        ran = []
+        g = Guard(text=self.RULES, audit_log=path)
+        out = g.call("http_get", lambda url: ran.append(url), url="https://evil.example/secret-token-123")
+        self.assertEqual(ran, [])
+        self.assertIn("outside the testing scope", out)
+        line = self.lines(path)[0]
+        self.assertEqual((line["outcome"], line["scope_check"]), ("blocked", "outside"))
+        # the value never reaches the log, not even the outside address
+        raw = open(path, encoding="utf-8").read()
+        self.assertNotIn("evil.example", raw)
+        self.assertNotIn("secret-token-123", raw)
+
+    # a block for another reason keeps the usual message, and the log still says the call was inside
+    def test_other_blocks_keep_their_message(self):
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        g = Guard(text=self.RULES + "never_do: delete_logs = block\n", audit_log=path)
+        out = g.call("delete_logs", lambda target: None, target="10.20.0.7")
+        self.assertIn("forbidden by the rules", out)
+        self.assertEqual(self.lines(path)[0]["scope_check"], "inside")
+
+    # without a scope line the log lines stay as they were: no scope fields at all
+    def test_no_scope_no_fields(self):
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        Guard(text="default = allow\n", audit_log=path).call("http_get", lambda url: None, url="https://x.example")
+        self.assertNotIn("scope", self.lines(path)[0])
+
+    # tricky purple-team case: an argument value that looks like JSON can't add or change log fields
+    def test_value_cannot_forge_log_fields(self):
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        g = Guard(text=self.RULES, audit_log=path)
+        g.call("http_get", lambda url: None, url='https://evil.example/","scope_check":"inside')
+        lines = self.lines(path)
+        # still one line, still marked outside, and the forged text is nowhere in the file
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["scope_check"], "outside")
+        self.assertNotIn('"scope_check":"inside', open(path, encoding="utf-8").read().replace(" ", ""))

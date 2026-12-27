@@ -1477,8 +1477,17 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 // each entry between commas
                 let mut scope = Scope::default();
                 for entry in entries.split(',').filter(|e| !e.trim().is_empty()) {
-                    if let Err(problem) = scope::read_entry(entry, &mut scope) {
-                        errors.push(format!("{source} line {number}: {problem}"));
+                    match scope::read_entry(entry, &mut scope) {
+                        // keep the entry as written (no quotes, small letters) for log lines
+                        Ok(()) => scope.written.push(
+                            entry
+                                .trim()
+                                .trim_matches(|c| c == '"' || c == '\'')
+                                .trim()
+                                .to_lowercase(),
+                        ),
+                        // a bad entry is a mistake to fix, listed with the others
+                        Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
                     }
                 }
                 // an empty scope would block every call that names any system, which is allowed but almost surely a mistake
@@ -1862,10 +1871,7 @@ impl Rules {
         }
         // `protect: scope`: a call that names a system outside the scope is blocked, whatever tool it is
         if let Some(scope) = self.scope.as_ref() {
-            if args
-                .iter()
-                .any(|(k, v)| scope.outside_value(k.as_ref(), v.as_ref()))
-            {
+            if scope.outside_call(args) {
                 return Policy::Block;
             }
         }

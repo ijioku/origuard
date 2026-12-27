@@ -18,6 +18,8 @@ pub struct Scope {
     pub ranges: Vec<(u32, u8)>,
     /// IPv6 addresses, written out in full so two spellings of one address match
     pub ipv6: Vec<[u16; 8]>,
+    /// every entry as the rule wrote it (small letters, no quotes), so a log line can say which scope was checked
+    pub written: Vec<String>,
 }
 
 /// Endings that mark a file, not a website: "main.rs" and "notes.txt" are not read as hosts on their own.
@@ -190,6 +192,18 @@ fn base(word: &str) -> &str {
 }
 
 impl Scope {
+    /// The systems in the scope, as the rule wrote them, for log lines.
+    pub fn listed(&self) -> &[String] {
+        &self.written
+    }
+
+    /// True if any argument of a tool call names a system that isn't in the scope.
+    pub fn outside_call<K: AsRef<str>, V: AsRef<str>>(&self, args: &[(K, V)]) -> bool {
+        // each argument is read with its name, so "url" and "host" arguments count every name in them
+        args.iter()
+            .any(|(k, v)| self.outside_value(k.as_ref(), v.as_ref()))
+    }
+
     /// True if the text names a system that isn't in the scope.
     pub fn outside(&self, text: &str) -> bool {
         self.outside_value("", text)

@@ -1381,6 +1381,12 @@ class Guard:
         # build the log line: time, tool, outcome, and only the names of the arguments
         entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": tool,
                  "outcome": outcome, "arg_names": sorted(details)}
+        # with protect: scope, say which scope the call was checked against and whether it stayed inside
+        # (the scope list is the owner's own rule; the argument values are still never written down)
+        scope = self._engine.scope_list() if self._engine is not None else None
+        if scope is not None:
+            entry["scope"] = scope
+            entry["scope_check"] = "outside" if self._outside_scope(details) else "inside"
         # add the line to the end of the log file
         with open(self.audit_log, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -1460,9 +1466,19 @@ class Guard:
         if self._engine is not None:
             self._engine.record(str(tool))
 
+    # True if the call's arguments name a system outside the protect: scope list (False with no scope)
+    def _outside_scope(self, kwargs):
+        if self._engine is None:
+            return False
+        # values are passed as text, the same way policy_for passes them
+        return self._engine.outside_scope([(str(k), str(v)) for k, v in kwargs.items()])
+
     # Log a refusal and build the message the AI sees instead of the tool's result
     def _refuse(self, name, outcome, kwargs):
         self._log(name, outcome, kwargs)
+        # a scope block says why, so the agent knows to stay on the listed systems instead of trying again
+        if outcome == "blocked" and self._outside_scope(kwargs):
+            return f"[BLOCKED] '{name}' names a system outside the testing scope. Not run."
         if outcome == "blocked":
             return f"[BLOCKED] '{name}' is forbidden by the rules. Not run."
         return f"[DENIED] A human said no to '{name}'. Not run."

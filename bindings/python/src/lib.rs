@@ -140,6 +140,24 @@ impl Engine {
         self.engine.decide(tool, args.as_deref()).as_str()
     }
 
+    /// The systems a `protect: scope` line lists, as written, or None when there is no scope.
+    fn scope_list(&self) -> Option<Vec<String>> {
+        self.engine
+            .rules
+            .scope
+            .as_ref()
+            .map(|s| s.listed().to_vec())
+    }
+
+    /// True if a call's (name, str(value)) arguments name a system outside the scope (False with no scope).
+    fn outside_scope(&self, args: Vec<(String, String)>) -> bool {
+        self.engine
+            .rules
+            .scope
+            .as_ref()
+            .is_some_and(|s| s.outside_call(&args))
+    }
+
     /// Count one use of a tool, for rate limits and order rules (call it just before the tool runs).
     fn record(&self, tool: &str) {
         self.engine.record(tool)

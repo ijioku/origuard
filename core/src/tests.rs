@@ -1051,7 +1051,10 @@ fn dangerous_commands_are_blocked() {
         );
     }
     // in a "url" argument every name is a host, but in a note a file name is just a file name
-    assert_eq!(r.policy_for_call("write_note", &[("text", "read main.rs")]), Policy::Allow);
+    assert_eq!(
+        r.policy_for_call("write_note", &[("text", "read main.rs")]),
+        Policy::Allow
+    );
     // ways the review found round the first version: each is blocked now
     for bad in [
         "sh -c \"rm -rf /\"",
@@ -1263,6 +1266,20 @@ fn scope_keeps_calls_on_listed_systems() {
 }
 
 // odd text never makes the scope check crash
+#[test]
+fn scope_lists_its_entries_for_log_lines() {
+    // the entries come back as written: no quotes, small letters, in order
+    let r = crate::parse_rules("protect: scope \"App.Client.com\", '10.20.0.0/16', \"fe80::1\"", "t").unwrap();
+    let scope = r.scope.as_ref().unwrap();
+    assert_eq!(scope.listed(), ["app.client.com", "10.20.0.0/16", "fe80::1"]);
+    // a whole call is checked argument by argument, each with its own name
+    assert!(!scope.outside_call(&[("url", "https://app.client.com/x"), ("note", "read main.rs")]));
+    assert!(scope.outside_call(&[("note", "fine"), ("url", "https://evil.example")]));
+    // a call with no arguments names no system
+    let none: [(&str, &str); 0] = [];
+    assert!(!scope.outside_call(&none));
+}
+
 #[test]
 fn scope_survives_odd_input() {
     let r = parse_rules("protect: scope \"10.20.0.0/16\"", "t").unwrap();
