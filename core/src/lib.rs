@@ -1182,6 +1182,51 @@ fn parse_when(body: &str) -> Result<WhenRule, &'static str> {
     Ok(WhenRule { phrases, remind })
 }
 
+/// Every word a rules line may start with.
+const KEYWORDS: [&str; 13] = [
+    "never_do", "never_say", "do", "protect", "format", "when", "define", "instead", "memory", "test",
+    "default", "save", "search",
+];
+
+/// What's wrong with a line that isn't a rule, with the likely fix: "Never_do:" (capitals), "never do:" or
+/// "never-do:" (space or dash), "never_do send_money" (no colon) and "never_do :" (space before the colon).
+fn not_a_rule(line: &str) -> String {
+    // the first word as it would be if written right: small letters, "_" for spaces and dashes, no colon
+    let head = line.split(':').next().unwrap_or(line);
+    let fixed: String = head
+        .trim_matches(is_space)
+        .to_lowercase()
+        .split(|c: char| c == ' ' || c == '-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("_");
+    // the same, but only the first word, for a line with no colon at all ("never_do send_money = block")
+    let first = line
+        .split(|c: char| is_space(c) || c == ':' || c == '=')
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
+        .replace('-', "_");
+    let guess = [fixed.as_str(), first.as_str()]
+        .into_iter()
+        .find(|w| KEYWORDS.contains(w));
+    let shown: String = line.chars().take(60).collect();
+    match guess {
+        Some("default") => format!("'{shown}' isn't read: write it as default = allow, ask or block (small letters)"),
+        // these two take no colon: "save notes", "search the web"
+        Some(word @ ("save" | "search")) => {
+            format!("'{shown}' isn't read: write it as {word} ... (small letters, no ':')")
+        }
+        Some(word) => format!(
+            "'{shown}' isn't read: write it as {word}: (small letters, '_' between words, ':' straight after)"
+        ),
+        None => format!(
+            "'{shown}' isn't a rule. Rules start with never_do:, never_say:, do:, protect:, format:, when: \
+             or default =; a note needs # in front"
+        ),
+    }
+}
+
 /// True if the line starts with one or more a-z/_ letters and then ":" (a keyword, maybe a typo).
 fn looks_like_keyword(line: &str) -> Option<&str> {
     let end = line.find(|c: char| !(c.is_ascii_lowercase() || c == '_'))?;
@@ -1221,10 +1266,13 @@ fn split_except(list: &str) -> Option<(&str, &str)> {
 pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
     let mut rules = Rules::default();
     let mut errors = Vec::new();
+    // a file saved by Windows PowerShell or old Notepad can start with an invisible byte-order mark
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw) in split_lines(text).into_iter().enumerate() {
         let number = index + 1;
         let line = strip(raw);
-        if line.is_empty() || line.starts_with('#') {
+        // skip empty lines (also lines of invisible characters only) and # comments
+        if line.chars().all(is_invisible) || line.starts_with('#') {
             continue;
         }
         // drop a comment after the rule, e.g. "never_do: x = block   # why"
@@ -1501,6 +1549,9 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
             errors.push(format!(
                 "{source} line {number}: unknown keyword '{word}:' (did you mean never_do:, never_say: or when:?)"
             ));
+        } else {
+            // any other line is a mistake: a rule that isn't read must never be skipped quietly
+            errors.push(format!("{source} line {number}: {}", not_a_rule(line)));
         }
     }
     if errors.is_empty() {

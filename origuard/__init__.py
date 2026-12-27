@@ -1114,6 +1114,31 @@ def _has_after(parts):
     return len(parts) == 2 and "after" in re.sub(r"\"[^\"]*\"|'[^']*'", ' "" ', parts[1]).lower().split()[:-1]
 
 
+# Every word a rules line may start with
+_KEYWORDS = ("never_do", "never_say", "do", "protect", "format", "when", "define", "instead", "memory", "test",
+             "default", "save", "search")
+
+
+# What's wrong with a line that isn't a rule, with the likely fix (same words as the Rust engine)
+def _not_a_rule(line):
+    # the first word as it would be if written right: small letters, "_" for spaces and dashes, no colon
+    head = line.split(":")[0]
+    fixed = "_".join(w for w in re.split(r"[ \-]", head.strip().lower()) if w)
+    # the same, but only the first word, for a line with no colon at all ("never_do send_money = block")
+    first = re.split(r"[\s:=]", line)[0].lower().replace("-", "_")
+    guess = next((w for w in (fixed, first) if w in _KEYWORDS), None)
+    shown = line[:60]
+    if guess == "default":
+        return f"'{shown}' isn't read: write it as default = allow, ask or block (small letters)"
+    # these two take no colon: "save notes", "search the web"
+    if guess in ("save", "search"):
+        return f"'{shown}' isn't read: write it as {guess} ... (small letters, no ':')"
+    if guess:
+        return f"'{shown}' isn't read: write it as {guess}: (small letters, '_' between words, ':' straight after)"
+    return (f"'{shown}' isn't a rule. Rules start with never_do:, never_say:, do:, protect:, format:, when: "
+            "or default =; a note needs # in front")
+
+
 # Read Orizen rule text and turn it into a Rules object (fails closed)
 def parse_rules(text, source="<rules>"):
     # start with an empty rule set
@@ -1121,11 +1146,14 @@ def parse_rules(text, source="<rules>"):
     # collect every mistake so the user sees them all at once
     errors = []
     # go through the text line by line, counting from 1
-    for number, raw in enumerate(str(text).splitlines(), start=1):
+    # a file saved by Windows PowerShell or old Notepad can start with an invisible byte-order mark
+    text = str(text)
+    text = text[1:] if text.startswith("\ufeff") else text
+    for number, raw in enumerate(text.splitlines(), start=1):
         # drop spaces at both ends
         line = raw.strip()
-        # skip empty lines and # comments
-        if not line or line.startswith("#"):
+        # skip empty lines (also lines of invisible characters only) and # comments
+        if not line or not INVISIBLE_RE.sub("", line) or line.startswith("#"):
             continue
         # drop a comment after the rule, e.g. "never_do: x = block   # why"
         line = _drop_comment(line)
@@ -1220,6 +1248,9 @@ def parse_rules(text, source="<rules>"):
             # name the bad keyword in the error
             word = line.split(":", 1)[0]
             errors.append(f"{source} line {number}: unknown keyword '{word}:' (did you mean never_do:, never_say: or when:?)")
+        # any other line is a mistake: a rule that isn't read must never be skipped quietly (same as the Rust engine)
+        else:
+            errors.append(f"{source} line {number}: {_not_a_rule(line)}")
     # refuse to start with broken rules, listing every mistake found
     if errors:
         raise ZenError("\n".join(errors))

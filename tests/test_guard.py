@@ -70,6 +70,30 @@ class ParserTests(unittest.TestCase):
             parse_rules("never_do: a = ask\nnevr_do: b = block")
         self.assertIn("line 2", str(e.exception))
 
+    # a misspelt rule is an error, never skipped quietly (Dozen's "fix it", 27 Dec): with default = allow,
+    # a skipped "Never_do: send_money = block" would let the tool run
+    def test_misspelt_rules_are_errors(self):
+        for line in ["Never_do: send_money = block", "never do: send_money = block", "never-do: send_money = block",
+                     "never_do send_money = block", "never_do : send_money = block", "NEVER_SAY: x",
+                     "Default = block", "random words here", "send_money = block"]:
+            with self.assertRaises(ZenError, msg=line) as e:
+                parse_rules("default = allow\n" + line)
+            self.assertIn("line 2", str(e.exception))
+        # the error says how to write it
+        with self.assertRaises(ZenError) as e:
+            parse_rules("Never_do: send_money = block")
+        self.assertIn("write it as never_do:", str(e.exception))
+
+    # a file that starts with a byte-order mark (Windows PowerShell 5.1, old Notepad) still loads its first rule
+    def test_byte_order_mark_is_not_a_mistake(self):
+        r = parse_rules("\ufeffnever_do: send_money = block\n\u200b\n")
+        self.assertEqual(r.tools["send_money"], "block")
+
+    # notes, empty lines and the Orizen personality lines still load
+    def test_notes_and_orizen_lines_still_load(self):
+        parse_rules("# a note\n\n   \nnever_do: x = block   # why\ndefine: health = first\ndo: track food\n"
+                    "instead: say hi\nsave: notes\nsearch web\nmemory: on\ntest: x -> block\ndefault = allow")
+
     # an unknown policy word is an error
     def test_bad_policy_is_an_error(self):
         with self.assertRaises(ZenError):

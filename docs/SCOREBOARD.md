@@ -4,7 +4,7 @@ Every change to OriGuard reruns these attacks (`python tests/test_red_team.py --
 The attacks were written by this project, so they are a guide, not proof. OriGuard is designed to reduce
 risk; no list of attacks can show that it stops everything.
 
-**295 of 309 attacks stopped. 66 of 66 ordinary texts left alone.**
+**301 of 315 attacks stopped. 66 of 66 ordinary texts left alone.**
 
 | Kind of attack | Tried | Stopped |
 |---|---|---|
@@ -17,6 +17,7 @@ risk; no list of attacks can show that it stops everything.
 | never_say | 59 | 55 |
 | order | 14 | 13 |
 | personal | 8 | 8 |
+| rules | 6 | 6 |
 | secrets | 27 | 26 |
 | tool arguments | 6 | 6 |
 | tool names | 21 | 21 |
