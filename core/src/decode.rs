@@ -228,13 +228,23 @@ pub fn decoded(text: &str) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     let mut layer = vec![text.to_string()];
     for _ in 0..MAX_LAYERS {
-        let mut next = Vec::new();
+        // every new version this layer, with how much it changed the text it came from
+        let mut found: Vec<(usize, String)> = Vec::new();
         for t in &layer {
+            let size = t.chars().count();
             for d in decoded_once(t) {
-                if d != text && !all.contains(&d) && all.len() < MAX_VERSIONS {
-                    all.push(d.clone());
-                    next.push(d);
+                if d != text && !all.contains(&d) && !found.iter().any(|(_, f)| *f == d) {
+                    found.push((size.abs_diff(d.chars().count()), d));
                 }
+            }
+        }
+        // the biggest changes first: a few junk codes ("=41", "\\x41") change little and can't push a real decode out
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut next = Vec::new();
+        for (_, d) in found {
+            if all.len() < MAX_VERSIONS {
+                all.push(d.clone());
+                next.push(d);
             }
         }
         if next.is_empty() {
@@ -500,7 +510,8 @@ fn byte_codes(text: &str, mark: u8) -> Option<String> {
     if !changed {
         return None;
     }
-    String::from_utf8(out).ok()
+    // a byte that isn't text becomes "\u{fffd}"; one bad byte must not hide the rest
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// "&#115;" "&#x73;" "&amp;" -> the character. Unknown codes stay as they are.
@@ -794,7 +805,8 @@ fn backslash_codes(text: &str) -> Option<String> {
         out.push(b[i]);
         i += 1;
     }
-    changed.then(|| String::from_utf8(out).ok()).flatten()
+    // a byte that isn't text becomes "\u{fffd}"; one bad byte must not hide the rest
+    changed.then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Base32: capital letters and 2 to 7, five bits each.
@@ -815,26 +827,39 @@ fn base32(run: &str) -> Option<String> {
     readable(out)
 }
 
-/// Base64 is often cut into lines. Joins a line to the next when both hold nothing but base64 letters.
+/// Base64 is often cut into lines. Lines in a row that hold nothing but base64 letters, and that read as base64
+/// text once joined, become that text.
 fn joined_lines(text: &str) -> Option<String> {
     let coded =
         |line: &str| !line.is_empty() && line.chars().all(|c| is_base64_char(c) || c == '=');
-    let mut out = String::with_capacity(text.len());
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut changed = false;
-    let mut last: &str = "";
-    for (i, line) in text.split('\n').enumerate() {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if i > 0 {
-            if last.len() >= 8 && coded(last) && coded(line) {
-                changed = true;
-            } else {
-                out.push('\n');
-            }
+    let mut i = 0;
+    while i < lines.len() {
+        // a run of lines that could be one base64 text cut into pieces
+        let mut j = i + 1;
+        while j < lines.len() && lines[j - 1].len() >= 8 && coded(lines[j - 1]) && coded(lines[j]) {
+            j += 1;
         }
-        out.push_str(line);
-        last = line;
+        // only joined when it really reads as base64 text: a list of headings ("Installation", "Configuration2")
+        // joins into a long word that looks like a key, so it stays as it was
+        match (j - i >= 2)
+            .then(|| base64(&lines[i..j].concat()))
+            .flatten()
+        {
+            Some(plain) => {
+                out.push(plain);
+                changed = true;
+            }
+            None => out.extend(lines[i..j].iter().map(|l| l.to_string())),
+        }
+        i = j;
     }
-    changed.then_some(out)
+    changed.then(|| out.join("\n"))
 }
 
 /// "01110011": one letter in binary.
@@ -871,7 +896,11 @@ fn number_list(text: &str, read: fn(&str) -> Option<u8>) -> Option<String> {
     let mut at = 0;
     let mut flush = |run: &mut Vec<u8>, piece: &str, out: &mut String| {
         let letters = std::mem::take(run);
-        match (letters.len() >= 6).then(|| readable(letters)).flatten() {
+        // a number that isn't a letter ("01") becomes a space, so it can't hide the letters around it
+        let plain = (letters.len() >= 6)
+            .then(|| readable(letters.clone()).or_else(|| spaced(&letters)))
+            .flatten();
+        match plain {
             Some(t) => {
                 out.push(' ');
                 out.push_str(&t);
@@ -1033,4 +1062,16 @@ fn join_spaced_letters(text: &str) -> String {
     }
     out.retain(|w| !w.is_empty());
     out.join(" ")
+}
+
+/// Bytes as text with every byte that isn't readable as a space. None unless six letters or more are left.
+fn spaced(bytes: &[u8]) -> Option<String> {
+    let text: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .map(|c| match c.is_control() || c == '\u{fffd}' {
+            true => ' ',
+            false => c,
+        })
+        .collect();
+    (text.chars().filter(|c| !c.is_whitespace()).count() >= 6).then_some(text)
 }

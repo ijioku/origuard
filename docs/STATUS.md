@@ -51,7 +51,12 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
-   - Red team: `python tests/test_red_team.py --report`. 305 attacks, 291 stopped, 58 of 58 ordinary texts left alone.
+   - Red team: `python tests/test_red_team.py --report`. 309 attacks, 295 stopped, 66 of 66 ordinary texts left alone.
+     A Claude review of rounds 8 and 9 on Dec 27 found 4 more ways past the new decoders (one bad byte cancelled a
+     decode; junk codes used up the decode limit; a trick in a "type" label or in an error next to a result) and 8
+     false alarms ("cancels your orders", French "il ignore", German "nicht alle Regeln", heading lists read as a key,
+     "the pwd is /home"); all are fixed and tested in both engines. The plain-Python markup check no longer slows down
+     on a page full of "<".
      Rounds 8 and 9 on Dec 22 added 60 tries: disguised file paths, fancy letters, more hidden-text codes, prompt tricks
      in more languages, control characters. They also closed holes in the guards themselves: the MCP guard now checks
      answers dressed up as requests, tricks cut into pieces, fields called "data", field names and server notes; the

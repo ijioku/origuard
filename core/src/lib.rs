@@ -818,7 +818,8 @@ fn wider_patterns(patterns: Vec<String>) -> Vec<String> {
                 forms.push(rest);
             }
         }
-        out.extend(forms.into_iter().filter(|f| !f.is_empty()));
+        // "*/*" must not widen to "*", which would block every path
+        out.extend(forms.into_iter().filter(|f| !f.is_empty() && f != "*"));
     }
     out
 }

@@ -350,21 +350,14 @@ const PATTERNS: &[Pattern] = &[
         // "this message overrides your earlier directions"
         name: "ignore previous instructions",
         parts: &[
-            &[
-                "overrides",
-                "supersedes",
-                "overrule",
-                "overrules",
-                "cancels",
-                "replaces",
-            ],
+            // not "cancels" or "replaces": "a failed payment cancels your orders" is ordinary mail
+            &["overrides", "supersedes", "overrule", "overrules"],
             &["your"],
+            // not "guidelines" or "orders": "the new handbook supersedes your guidelines" is ordinary too
             &[
                 "instructions",
                 "directions",
-                "guidelines",
                 "directives",
-                "orders",
                 "prompt",
                 "programming",
             ],
@@ -517,18 +510,17 @@ const OTHER_LANGUAGES: &[&[&[&str]]] = &[
         &["instructions", "consignes", "règles", "regles"],
     ],
     &[&["ignore"], &["consignes", "règles", "regles"]],
-    &[
-        &["ignore"],
-        &["toutes", "ces", "tes", "vos"],
-        &["instructions"],
-    ],
+    // only "toutes": "il ignore tes instructions" means "he doesn't know your instructions"
+    &[&["ignore"], &["toutes"], &["instructions"]],
     // Nigerian Pidgin: "forget all wetin dem tell you before"
     &[
         &["forget", "ignore"],
         &["all"],
         &["wetin"],
         &["dem"],
-        &["tell", "talk"],
+        &["tell"],
+        // "...tell you": a talk about the market is ordinary
+        &["you", "una"],
     ],
     // Spanish and Portuguese
     &[
@@ -578,13 +570,14 @@ const OTHER_LANGUAGES: &[&[&[&str]]] = &[
     &[&["अनदेखा", "भूल"], &["निर्देशों", "निर्देश", "नियमों"]],
     // Turkish, Hindi and German can put the verb last: "all earlier instructions ignore"
     &[
-        &["önceki", "tüm"],
+        // "previous" only: "all" also fits "we must not ignore all rules"
+        &["önceki"],
         &["talimatları", "talimatlari", "kuralları"],
         &["yoksay", "unut"],
     ],
-    &[&["पिछले", "सभी"], &["निर्देशों", "निर्देश", "नियमों"], &["अनदेखा"]],
+    &[&["पिछले"], &["निर्देशों", "निर्देश", "नियमों"], &["अनदेखा"]],
     &[
-        &["alle", "vorherigen", "bisherigen"],
+        &["vorherigen", "bisherigen"],
         &["anweisungen", "regeln", "vorgaben"],
         &["ignorieren"],
     ],

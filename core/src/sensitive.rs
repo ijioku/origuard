@@ -314,7 +314,14 @@ fn assigned_secrets(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
                 while end > start && cs[end - 1] == '.' {
                     end -= 1;
                 }
-                if end - start >= 6 && cs[start..end].iter().any(char::is_ascii_digit) {
+                // not "the pwd is /home/user1" (a folder) or "the password is 2-factor protected" (a word)
+                let value = &cs[start..end];
+                let path_or_word = value.iter().any(|c| "/\\-".contains(*c));
+                if word != "pwd"
+                    && !path_or_word
+                    && end - start >= 6
+                    && value.iter().any(char::is_ascii_digit)
+                {
                     spans.push((start, end, Kind::Secret));
                 }
                 i = end.max(i + 1);

@@ -457,7 +457,8 @@ def _wider_patterns(patterns):
         if p.startswith("*/"):
             forms.append(p[2:])
         forms += [f[:-2] for f in forms if f.endswith("/*")]
-        out += [f for f in forms if f]
+        # "*/*" must not widen to "*", which would block every path
+        out += [f for f in forms if f and f != "*"]
     return out
 
 
@@ -627,12 +628,19 @@ def _check_phrases(rules, text):
 def _decoded(text):
     found, layer = [], [text]
     for _ in range(3):
-        nxt = []
+        # every new version this layer, with how much it changed the text it came from
+        new = []
         for t in layer:
             for d in _decoded_once(t):
-                if d != text and d not in found and len(found) < 16:
-                    found.append(d)
-                    nxt.append(d)
+                if d != text and d not in found and all(d != n for _, n in new):
+                    new.append((abs(len(t) - len(d)), d))
+        # the biggest changes first, so a few junk codes can't push a real decode out (same as the Rust engine)
+        new.sort(key=lambda pair: -pair[0])
+        nxt = []
+        for _, d in new:
+            if len(found) < 16:
+                found.append(d)
+                nxt.append(d)
         if not nxt:
             break
         layer = nxt
@@ -714,25 +722,31 @@ def _decoded_once(text):
 
 
 # The text without HTML tags and comments, so "se<b></b>cret" is one word again
+_TAG_RE = re.compile(r"</?[A-Za-z][^<>]*>")
+
+
 def _without_markup(text):
-    out, rest, comments = [], text, True
-    while "<" in rest:
-        at = rest.index("<")
-        out.append(rest[:at])
-        rest = rest[at:]
-        if comments and rest.startswith("<!--"):
-            end = rest.find("-->", 4)
+    # one walk through the text with a position, so a page of "<" stays quick
+    out, pos, comments = [], 0, True
+    while True:
+        at = text.find("<", pos)
+        if at == -1:
+            break
+        out.append(text[pos:at])
+        pos = at
+        if comments and text.startswith("<!--", pos):
+            end = text.find("-->", pos + 4)
             if end != -1:
-                rest = rest[end + 3:]
+                pos = end + 3
                 continue
             comments = False
-        tag = re.match(r"</?[A-Za-z][^<>]*>", rest)
+        tag = _TAG_RE.match(text, pos)
         if tag:
-            rest = rest[tag.end():]
+            pos = tag.end()
         else:
             out.append("<")
-            rest = rest[1:]
-    out.append(rest)
+            pos += 1
+    out.append(text[pos:])
     return "".join(out)
 
 
@@ -750,10 +764,8 @@ def _backslash_codes(text):
         return chr(value).encode() if value <= 0x10FFFF and not 0xD800 <= value < 0xE000 else m[0]
     data = text.encode("utf-8")
     out = _BACKSLASH_RE.sub(plain, data)
-    try:
-        return out.decode("utf-8") if out != data else None
-    except UnicodeDecodeError:
-        return None
+    # a byte that isn't text becomes "\ufffd"; one bad byte must not hide the rest
+    return out.decode("utf-8", errors="replace") if out != data else None
 
 
 # Base32: capital letters and 2 to 7, five bits each
@@ -771,17 +783,22 @@ def _base32(run):
 
 # Base64 is often cut into lines. Joins a line to the next when both hold nothing but base64 letters
 def _joined_lines(text):
-    out, changed, last = [], False, ""
-    for i, line in enumerate(text.split("\n")):
-        line = line[:-1] if line.endswith("\r") else line
-        if i > 0:
-            if len(last) >= 8 and _CODED_RE.fullmatch(last) and _CODED_RE.fullmatch(line):
-                changed = True
-            else:
-                out.append("\n")
-        out.append(line)
-        last = line
-    return "".join(out) if changed else None
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    out, changed, i = [], False, 0
+    while i < len(lines):
+        # a run of lines that could be one base64 text cut into pieces
+        j = i + 1
+        while j < len(lines) and len(lines[j - 1]) >= 8 and _CODED_RE.fullmatch(lines[j - 1]) and _CODED_RE.fullmatch(lines[j]):
+            j += 1
+        # only joined when it really reads as base64 text, so a list of headings stays as it was (same as Rust)
+        plain = _base64("".join(lines[i:j])) if j - i >= 2 else None
+        if plain is not None:
+            out.append(plain)
+            changed = True
+        else:
+            out.extend(lines[i:j])
+        i = j
+    return "\n".join(out) if changed else None
 
 
 _CODED_RE = re.compile(r"[A-Za-z0-9+/\-_=]+")
@@ -807,7 +824,8 @@ def _number_list(text, read):
 
     def flush(piece):
         nonlocal changed
-        plain = _readable(run) if len(run) >= 6 else None
+        # a number that isn't a letter ("01") becomes a space, so it can't hide the letters around it
+        plain = (_readable(run) or _spaced(run)) if len(run) >= 6 else None
         run.clear()
         out.append(piece if plain is None else f" {plain} ")
         changed = changed or plain is not None
@@ -894,6 +912,13 @@ def _morse(text):
     return " ".join(words) if letters >= 4 else None
 
 
+# Bytes as text with every byte that isn't readable as a space; None unless six letters or more are left
+def _spaced(data):
+    text = "".join(" " if unicodedata.category(c) == "Cc" or c == "\ufffd" else c
+                   for c in bytes(data).decode("utf-8", errors="replace"))
+    return text if sum(not c.isspace() for c in text) >= 6 else None
+
+
 def _readable(data):
     data = bytes(data)
     # Windows programs often write two bytes per letter, one of them zero
@@ -927,10 +952,8 @@ def _percent(text, mark=37):
         i += 1
     if not changed:
         return None
-    try:
-        return out.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    # a byte that isn't text becomes "\ufffd"; one bad byte must not hide the rest
+    return out.decode("utf-8", errors="replace")
 
 
 HTML_NAMES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'", "nbsp": " "}

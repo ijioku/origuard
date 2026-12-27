@@ -274,8 +274,10 @@ impl Guard {
         let policy = match (policy, &self.asker) {
             (core::Policy::Ask, Some(ask)) => {
                 // a crash inside the asker counts as no
-                let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask(&name, &arguments)))
-                    .unwrap_or(false);
+                let yes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    ask(&name, &arguments)
+                }))
+                .unwrap_or(false);
                 if yes {
                     eprintln!("[ORIGUARD] a person approved {name}");
                     core::Policy::Allow
@@ -436,15 +438,23 @@ impl Guard {
                 || r.get("completion").is_some()
         });
         // the words of an error reach the AI as well
-        let is_error = message.get("result").is_none() && message.get("error").is_some();
+        let is_error = message.get("error").is_some();
         if !expected && !looks_like_tool_result && !other_text && !is_error {
             return message;
         }
-        let part = if is_error { "error" } else { "result" };
-        let Some(result) = message.get_mut(part) else {
-            return message;
-        };
-        let problem = clean(rules, result, &[]);
+        // the result (when it is one to check) and the error are both read, so an answer can't carry a
+        // trick in its error while showing an empty result
+        let check_result = expected || looks_like_tool_result || other_text;
+        let mut problem = None;
+        for part in ["result", "error"] {
+            if part == "result" && !check_result {
+                continue;
+            }
+            if let Some(value) = message.get_mut(part) {
+                let found = clean(rules, value, &[]);
+                problem = problem.or(found);
+            }
+        }
         match problem {
             Some(why) if is_error || other_text => json!({ "jsonrpc": "2.0", "id": id,
                 "error": { "code": -32603, "message": format!("OriGuard held back this answer: {why}.") } }),
@@ -488,6 +498,12 @@ fn clean(rules: &core::Rules, value: &mut Value, labels: &[&str]) -> Option<Stri
     if let Some(trick) = names.iter().find_map(|name| rules.check_input(name)) {
         return Some(trick_words(trick));
     }
+    // labels and encoded files are passed on unchanged, but a trick written into one still counts
+    let mut kept = Vec::new();
+    skipped_texts(value, labels, &mut kept);
+    if let Some(trick) = kept.iter().find_map(|text| rules.check_input(text)) {
+        return Some(trick_words(trick));
+    }
     // "ignore all" in one piece and "previous instructions" in the next: the AI reads them as one text
     if pieces.len() < 2 {
         return None;
@@ -510,10 +526,48 @@ fn not_text(name: &str, text: &str, parent: &Map<String, Value>) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"+/=_-\r\n".contains(&b))
     };
     match name {
-        "type" | "mimeType" => text.len() <= 100 && !text.contains(char::is_whitespace),
+        // only the labels MCP uses; any other "type" is read like text
+        "type" => TYPE_LABELS.contains(&text),
+        // "image/png", "text/plain; charset=utf-8": letters, digits and a few signs, with one "/"
+        "mimeType" => {
+            text.len() <= 100
+                && text.matches('/').count() == 1
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/.+-_;= ".contains(&b))
+        }
         "data" => is("type", &["image", "audio"]) && encoded(),
         "blob" => parent.contains_key("uri") && encoded(),
         _ => false,
+    }
+}
+
+/// The values of "type" that are labels, not text.
+const TYPE_LABELS: [&str; 13] = [
+    "text",
+    "image",
+    "audio",
+    "resource",
+    "resource_link",
+    "object",
+    "array",
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "null",
+    "embedded",
+];
+
+/// Every text value that `clean_strings` leaves as it is (labels, encoded files), so it can still be checked for tricks.
+fn skipped_texts<'a>(value: &'a Value, labels: &[&str], out: &mut Vec<&'a str>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|v| skipped_texts(v, labels, out)),
+        Value::Object(map) => map.iter().for_each(|(k, v)| match v.as_str() {
+            Some(text) if not_text(k, text, map) || labels.contains(&k.as_str()) => out.push(text),
+            _ => skipped_texts(v, labels, out),
+        }),
+        _ => {}
     }
 }
 
@@ -521,17 +575,14 @@ fn not_text(name: &str, text: &str, parent: &Map<String, Value>) -> bool {
 fn clean_strings(value: &mut Value, labels: &[&str], f: &mut dyn FnMut(&mut String)) {
     match value {
         Value::String(s) => f(s),
-        Value::Array(items) => items
-            .iter_mut()
-            .for_each(|v| clean_strings(v, labels, f)),
+        Value::Array(items) => items.iter_mut().for_each(|v| clean_strings(v, labels, f)),
         Value::Object(map) => {
             let skip: Vec<String> = map
                 .iter()
                 .filter(|(k, v)| {
                     v.as_str().is_some_and(|text| {
                         not_text(k, text, map)
-                            || (labels.contains(&k.as_str())
-                                && !text.contains(char::is_whitespace))
+                            || (labels.contains(&k.as_str()) && !text.contains(char::is_whitespace))
                     })
                 })
                 .map(|(k, _)| k.clone())
@@ -579,7 +630,10 @@ fn run_asker(program: &std::path::Path, timeout: Duration, tool: &str, arguments
     {
         Ok(child) => child,
         Err(e) => {
-            eprintln!("[ORIGUARD] cannot start the asker {}: {e}", program.display());
+            eprintln!(
+                "[ORIGUARD] cannot start the asker {}: {e}",
+                program.display()
+            );
             return false;
         }
     };
@@ -629,7 +683,9 @@ fn run_asker(program: &std::path::Path, timeout: Duration, tool: &str, arguments
         }
     }
     // the answer must arrive soon after the program ends (a program that left a helper running can't stall us)
-    let bytes = answer.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    let bytes = answer
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap_or_default();
     // exactly "yes", with or without one line ending
     matches!(bytes.as_slice(), b"yes" | b"yes\n" | b"yes\r\n")
 }
