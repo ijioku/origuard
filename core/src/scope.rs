@@ -1,0 +1,712 @@
+//! `protect: scope "app.client.com", "*.client.com", "10.20.0.0/16"`: a testing profile for security teams.
+//!
+//! A team that has written permission to test some systems lists them here. Every tool call whose arguments name
+//! another system (a website, a host name, an IP address or a range of them) is blocked, so an AI agent stays inside
+//! the permission it was given. Whenever this reader can't be sure where an address points, it counts as outside.
+//! This only narrows what an agent may touch: it gives no agent any new ability. It is designed to reduce risk:
+//! a host name can still point to another machine than the name suggests (DNS), and a plain word can be a host
+//! name on a company network ("ssh buildbox"), which no text check can see.
+
+use crate::decode::{decoded, strip_invisible};
+
+/// The systems a team may work on. Anything else named in a tool call blocks it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    /// website and host names: "app.client.com" (also www.app.client.com) or "*.client.com" (every name under it)
+    pub hosts: Vec<String>,
+    /// IPv4 ranges as (first address, number of fixed bits): "10.20.0.0/16" is (10.20.0.0, 16); one address is /32
+    pub ranges: Vec<(u32, u8)>,
+    /// IPv6 addresses, written out in full so two spellings of one address match
+    pub ipv6: Vec<[u16; 8]>,
+}
+
+/// Endings that mark a file, not a website: "main.rs" and "notes.txt" are not read as hosts on their own.
+const FILE_ENDINGS: &[&str] = &[
+    "py", "rs", "js", "ts", "jsx", "tsx", "md", "txt", "json", "yaml", "yml", "toml", "xml",
+    "html", "htm", "css", "csv", "log", "sh", "ps1", "bat", "exe", "dll", "so", "conf", "cfg",
+    "ini", "lock", "png", "jpg", "jpeg", "gif", "svg", "pdf", "zip", "tar", "gz", "tgz", "c", "h",
+    "cpp", "hpp", "java", "go", "rb", "php", "sql", "db", "bak", "tmp", "out", "zen", "pem", "key",
+    "crt", "pcap", "jar", "war", "apk", "msi", "iso", "img", "bin", "dat", "doc", "docx", "xls",
+    "xlsx",
+];
+
+/// Endings read as a website even with no "https://", "@", path or port ("evil.com"). Endings that are also common
+/// words in code ("os.path", "user.id", "flask.app") are left out, so code doesn't count as naming a website.
+const WEB_ENDINGS: &[&str] = &[
+    "com", "net", "org", "info", "biz", "xyz", "top", "online", "site", "shop", "cloud", "tech",
+    "gov", "edu", "mil", "club", "blog", "website", "io", "ai", "co", "me", "ly", "tv", "gg", "uk",
+    "ng", "de", "fr", "ru", "cn", "jp", "br", "au", "ca", "nl", "us", "eu", "example",
+];
+
+/// Shared endings where "*." would let in thousands of other people's websites ("*.github.io", "*.co.uk").
+const SHARED_ENDINGS: &[&str] = &[
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "com.au",
+    "co.jp",
+    "com.br",
+    "co.in",
+    "com.ng",
+    "co.za",
+    "github.io",
+    "gitlab.io",
+    "herokuapp.com",
+    "vercel.app",
+    "netlify.app",
+    "pages.dev",
+    "workers.dev",
+    "blogspot.com",
+    "azurewebsites.net",
+    "cloudfront.net",
+    "amazonaws.com",
+    "appspot.com",
+    "firebaseapp.com",
+    "web.app",
+    "ngrok.io",
+    "ngrok-free.app",
+];
+
+/// Programs that reach other systems: in their commands, a big number ("134744072") or "0x08080808" is an address.
+const NET_COMMANDS: &[&str] = &[
+    "curl",
+    "wget",
+    "ssh",
+    "scp",
+    "sftp",
+    "ping",
+    "ping6",
+    "nmap",
+    "masscan",
+    "nc",
+    "ncat",
+    "netcat",
+    "telnet",
+    "traceroute",
+    "tracert",
+    "dig",
+    "nslookup",
+    "host",
+    "ftp",
+    "rsync",
+    "http",
+    "iwr",
+    "invoke-webrequest",
+    "irm",
+    "invoke-restmethod",
+    "mtr",
+    "hping3",
+    "sqlmap",
+    "nikto",
+    "gobuster",
+    "ffuf",
+    "hydra",
+    "whois",
+    "openssl",
+    "socat",
+];
+
+/// Options of those programs whose next word is a host ("ssh -J jumphost", "curl -x proxy", "--resolve name:443:ip").
+const HOST_FLAGS: &[&str] = &[
+    "-j",
+    "-x",
+    "--proxy",
+    "--preproxy",
+    "--socks4",
+    "--socks5",
+    "--socks5-hostname",
+    "--resolve",
+    "--connect-to",
+    "-connect",
+    "--target",
+    "-host",
+];
+
+/// Argument names whose value is a host, so every name in them counts, whatever its ending.
+const HOST_KEYS: &[&str] = &[
+    "url", "uri", "host", "hostname", "target", "domain", "address", "endpoint", "proxy", "ip",
+];
+
+/// Read one entry of the rule: a host name, a wildcard name, an IPv4 address or range, or an IPv6 address.
+pub(crate) fn read_entry(text: &str, scope: &mut Scope) -> Result<(), String> {
+    // the entry without quotes and spaces, in small letters
+    let entry = text
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .trim()
+        .to_lowercase();
+    // the help shown with every mistake
+    let help = "write a host like \"app.client.com\" or \"*.client.com\", or an address like \"10.20.0.0/16\"";
+    // an IPv4 address, with or without "/bits"
+    if let Some(range) = read_cidr(&entry) {
+        // "/0" to "/7" would let in a large part of the internet
+        if range.1 < 8 {
+            return Err(format!(
+                "'{entry}' would let in a large part of the internet ({help})"
+            ));
+        }
+        scope.ranges.push(range);
+        return Ok(());
+    }
+    // an IPv6 address (a single address only: ranges are not read yet)
+    if let Some(v6) = read_ipv6(&entry) {
+        scope.ipv6.push(v6);
+        return Ok(());
+    }
+    // a host name, maybe with "*." in front
+    let name = entry.strip_prefix("*.").unwrap_or(&entry);
+    // every part between dots is letters, digits or "-", and there are at least two parts
+    let good = name.contains('.')
+        && name.split('.').all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    if !good {
+        return Err(format!("protect: scope can't read '{entry}' ({help})"));
+    }
+    // "*.com" or "*.github.io" would let in almost anyone's website
+    if entry.starts_with("*.") && (!name.contains('.') || SHARED_ENDINGS.contains(&name)) {
+        return Err(format!(
+            "'{entry}' would let in other people's websites too ({help})"
+        ));
+    }
+    scope.hosts.push(entry);
+    Ok(())
+}
+
+/// True for an argument name that holds a host ("url", "target_host", "proxyUrl").
+fn is_host_key(key: &str) -> bool {
+    // small letters, so "TargetHost" matches
+    let key = key.to_lowercase();
+    // the key is a host name, or ends in one ("target_url", "proxyhost")
+    HOST_KEYS.iter().any(|k| key == *k || key.ends_with(k))
+}
+
+/// The program's own name: "/usr/bin/curl" is "curl", "curl.exe" is "curl".
+fn base(word: &str) -> &str {
+    // the part after the last "/"
+    let name = word.rsplit('/').next().unwrap_or(word);
+    // without ".exe"
+    name.strip_suffix(".exe").unwrap_or(name)
+}
+
+impl Scope {
+    /// True if the text names a system that isn't in the scope.
+    pub fn outside(&self, text: &str) -> bool {
+        self.outside_value("", text)
+    }
+
+    /// True if an argument's value names a system that isn't in the scope. `key` is the argument's name: in a "url"
+    /// or "host" argument every name counts as a host. The text is also read with codes undone (%-codes, HTML codes,
+    /// base64...), and with tabs and line breaks taken out of addresses, as browsers do.
+    pub fn outside_value(&self, key: &str, text: &str) -> bool {
+        // an argument that holds a host
+        let host_key = is_host_key(key);
+        // the text as it came (without invisible characters), then each decoded version
+        std::iter::once(strip_invisible(text).into_owned())
+            .chain(decoded(text))
+            .any(|t| {
+                // as written, and with tabs and line breaks dropped (only addresses with "http:" are read there, since
+                // dropping line breaks joins ordinary lines too)
+                self.outside_plain(&t, host_key, false)
+                    || self.outside_plain(&t.replace(['\t', '\r', '\n'], ""), host_key, true)
+            })
+    }
+
+    /// The check on one plain version of the text. `urls_only` reads only pieces with a "http:"-style start.
+    fn outside_plain(&self, text: &str, host_key: bool, urls_only: bool) -> bool {
+        // small letters, look-alike dots made plain, "[.]" or "(.)" (how testers write a name so it can't be clicked)
+        // read as a real dot, and "\" read as "/" (browsers treat them the same in addresses)
+        let text = text
+            .to_lowercase()
+            .replace(['\u{ff0e}', '\u{3002}', '\u{ff61}'], ".")
+            .replace("[.]", ".")
+            .replace("(.)", ".")
+            .replace('\\', "/");
+        // each command on its own: split at ; & | and new lines
+        for command in text.split([';', '&', '|', '\n']) {
+            // true once a program that reaches other systems has started this command
+            let mut in_net = false;
+            // true when the word before was an option whose value is a host ("-J", "--proxy")
+            let mut host_next = false;
+            // the command cut into pieces at spaces, quotes, brackets and marks that can't be inside an address
+            for piece in command.split(|c: char| c.is_whitespace() || "\"'`<>(){}=^".contains(c)) {
+                // nothing in it
+                if piece.is_empty() {
+                    continue;
+                }
+                // an option: remember whether its value is a host (only inside a network command)
+                if piece.starts_with('-')
+                    && !piece.chars().nth(1).is_some_and(|c| c.is_ascii_digit())
+                {
+                    host_next = in_net && HOST_FLAGS.contains(&piece);
+                    continue;
+                }
+                // the value of a host option counts as a host for sure
+                let sure = host_key || std::mem::take(&mut host_next);
+                // a program that reaches other systems starts here
+                if NET_COMMANDS.contains(&base(piece)) {
+                    in_net = true;
+                    continue;
+                }
+                // a list "a.com,b.com" is read item by item; an address list "8,10.20.0.5" (nmap) is read whole
+                let numeric = piece
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ".,-*/:".contains(c));
+                let items: Vec<&str> = if numeric {
+                    vec![piece]
+                } else {
+                    piece.split(',').collect()
+                };
+                // any item outside the scope blocks the call
+                if items.iter().any(|item| {
+                    !item.is_empty() && self.piece_outside(item, sure, in_net, urls_only)
+                }) {
+                    return true;
+                }
+            }
+        }
+        // nothing outside the scope
+        false
+    }
+
+    /// True if one piece of text ("https://user@host:8080/path", "10.20.0.0/24", "host.com") names a system outside.
+    /// `sure` says the piece is a host for certain (a host argument, or the value of a host option).
+    fn piece_outside(&self, piece: &str, sure: bool, in_net: bool, urls_only: bool) -> bool {
+        // "http://", "http:/", "http:" and the like: the host comes right after
+        let (rest, has_scheme) = strip_scheme(piece);
+        // with tabs and line breaks dropped, only addresses that start like that are read
+        if urls_only && !has_scheme {
+            return false;
+        }
+        // "user:password@host": the host is after the last "@", when a name comes before it and a host after it
+        let (host_part, has_user) = match rest.rfind('@') {
+            Some(at) => {
+                let after = &rest[at + 1..];
+                (after, at > 0 && plausible_host(after))
+            }
+            None => (rest, false),
+        };
+        // a host written for sure: after "http:" or "user@", or in a host argument
+        let sure = sure || has_scheme || has_user;
+        // an IPv6 address in brackets: "[::1]:8080"
+        if let Some(inside) = host_part.strip_prefix('[') {
+            return !self.ipv6_in(inside.split(']').next().unwrap_or(""));
+        }
+        // an address written with numbers only: "10.20.0.0/24", "10.20.0.1-50", "8,10.20.0.5"
+        if host_part.contains('.')
+            && host_part
+                .chars()
+                .all(|c| c.is_ascii_digit() || ".,-*/".contains(c))
+        {
+            return match read_target(host_part, sure, in_net) {
+                Some((low, high)) => !self.span_in(low, high),
+                None => false,
+            };
+        }
+        // the host ends at the first "/", "?" or "#"
+        let host = host_part.split(['/', '?', '#']).next().unwrap_or("");
+        // a path after the host
+        let has_path = host.len() < host_part.len();
+        // a bare IPv6 address ("fe80::1", "::ffff:8.8.8.8")
+        if read_ipv6(host).is_some() {
+            return !self.ipv6_in(host);
+        }
+        // "name:443:8.8.8.8" (curl --resolve) or "name:443:other:443" (--connect-to): every part is read
+        let parts: Vec<&str> = host.split(':').collect();
+        if parts.len() > 2
+            && parts[1..]
+                .iter()
+                .any(|p| p.contains('.') && self.name_outside(p, true, in_net, false, false))
+        {
+            return true;
+        }
+        // a port after the name ("host:8080")
+        let has_port = parts
+            .get(1)
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        // the name itself, without a trailing dot
+        self.name_outside(
+            parts[0].trim_end_matches('.'),
+            sure,
+            in_net,
+            has_path,
+            has_port,
+        )
+    }
+
+    /// True if one host name or address (no scheme, path or port) is outside the scope.
+    fn name_outside(
+        &self,
+        name: &str,
+        sure: bool,
+        in_net: bool,
+        has_path: bool,
+        has_port: bool,
+    ) -> bool {
+        // nothing there
+        if name.is_empty() {
+            return false;
+        }
+        // an address in numbers: "10.20.0.1", "10.20.5", "134744072", "0x08080808"
+        let numberish = name
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || ".,-*x".contains(c));
+        if numberish && name.chars().any(|c| c.is_ascii_digit()) {
+            if let Some((low, high)) = read_target(name, sure, in_net) {
+                return !self.span_in(low, high);
+            }
+        }
+        // a word that reads as a host name
+        if looks_like_name(name) {
+            // the name's last part
+            let ending = name.rsplit('.').next().unwrap_or("");
+            // a punycode ending ("xn--p1ai"), or one of 2 letters or more
+            let punycode = ending.starts_with("xn--");
+            let lettered = ending.chars().count() >= 2 && ending.chars().all(char::is_alphabetic);
+            // a file ending ("main.rs") is only a host when it is one for sure
+            let not_file = !FILE_ENDINGS.contains(&ending);
+            // it counts as a host: for sure, a website or punycode ending, non-English letters (a look-alike),
+            // or a lettered name with a path or port after it
+            let counts = sure
+                || punycode
+                || (lettered && WEB_ENDINGS.contains(&ending))
+                || (lettered && !ending.is_ascii())
+                || (lettered && not_file && (has_path || has_port))
+                // inside a network command, "evil.sh/x" is a website with a path, whatever its ending
+                || (lettered && in_net && has_path);
+            return counts && !self.host_in(name);
+        }
+        // "curl -X POST": after "-x" (read in small letters) an HTTP method is not a proxy host
+        if ["get", "post", "put", "delete", "patch", "head", "options"].contains(&name) {
+            return false;
+        }
+        // a single word that is a host for sure ("ssh -J jumphost", "http://intranet"), or this computer
+        if (sure
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
+            || name == "localhost"
+        {
+            return !self.host_in(name);
+        }
+        // anything else odd after "http:" or "@" is unclear, so outside
+        sure
+    }
+
+    /// True if the host name is in the scope.
+    fn host_in(&self, host: &str) -> bool {
+        self.hosts
+            .iter()
+            .any(|entry| match entry.strip_prefix('*') {
+                // "*.client.com": anything that ends in ".client.com"
+                Some(end) => host.len() > end.len() && host.ends_with(end),
+                // "client.com": that name, or it with "www." in front
+                None => host == entry || host.strip_prefix("www.") == Some(entry.as_str()),
+            })
+    }
+
+    /// True if every address from `low` to `high` is inside one range of the scope.
+    fn span_in(&self, low: u32, high: u32) -> bool {
+        self.ranges.iter().any(|&(first, bits)| {
+            // the last address of the scope's range
+            let last = first | (u32::MAX.checked_shr(u32::from(bits)).unwrap_or(0));
+            low >= first && high <= last
+        })
+    }
+
+    /// True if the IPv6 address is listed in the scope.
+    fn ipv6_in(&self, text: &str) -> bool {
+        read_ipv6(text).is_some_and(|a| self.ipv6.contains(&a))
+    }
+}
+
+/// "http://x", "http:/x", "http:x" and "http:\\x" all go to x in a browser: the text after the scheme, and whether
+/// there was one. Only names of real address schemes count, so "note:" or "key:" in ordinary text are left alone.
+fn strip_scheme(piece: &str) -> (&str, bool) {
+    // the schemes that point at another system
+    const SCHEMES: &[&str] = &[
+        "http",
+        "https",
+        "ws",
+        "wss",
+        "ftp",
+        "ftps",
+        "sftp",
+        "ssh",
+        "smb",
+        "telnet",
+        "ldap",
+        "ldaps",
+        "rdp",
+        "vnc",
+        "git",
+        "svn",
+        "redis",
+        "mongodb",
+        "mysql",
+        "postgres",
+        "postgresql",
+        "mailto",
+        "gopher",
+        "dict",
+        "tftp",
+    ];
+    // the word before the first ":"
+    match piece.split_once(':') {
+        Some((scheme, rest)) if SCHEMES.contains(&scheme) => (rest.trim_start_matches('/'), true),
+        _ => (piece, false),
+    }
+}
+
+/// True if the text after an "@" starts with a real host: four plain numbers, or a name with a lettered ending.
+fn plausible_host(text: &str) -> bool {
+    // the host part, without path or port
+    let host = text.split(['/', '?', '#', ':']).next().unwrap_or("");
+    // the last part of a name has 2 letters or more
+    let lettered = |h: &str| {
+        h.rsplit('.')
+            .next()
+            .is_some_and(|e| e.chars().count() >= 2 && e.chars().all(char::is_alphabetic))
+    };
+    // an IPv4 address, a bracketed IPv6 address, or a name whose last part is letters
+    read_ipv4_plain(host).is_some()
+        || host.starts_with('[')
+        || (looks_like_name(host) && lettered(host))
+}
+
+/// A word that could be a host name: parts of letters, digits or "-" between dots, or non-English letters
+/// (a look-alike name). "*" is allowed as a whole part ("*.client.com").
+fn looks_like_name(host: &str) -> bool {
+    // at least two parts
+    host.contains('.')
+        && host.split('.').all(|label| {
+            // every part has something in it, made of name characters
+            !label.is_empty()
+                && (label == "*"
+                    || label
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
+        })
+}
+
+/// An IPv4 address with an optional "/bits", as (first address, bits). "10.20.0.0/16" is (10.20.0.0, 16).
+fn read_cidr(text: &str) -> Option<(u32, u8)> {
+    // the address and the bits, 32 when none are written
+    let (address, bits) = match text.split_once('/') {
+        Some((a, b)) => (a, b.parse::<u8>().ok().filter(|b| *b <= 32)?),
+        None => (text, 32),
+    };
+    // the address must be four plain numbers
+    let value = read_ipv4_plain(address)?;
+    // the first address of the range: the bits after the fixed ones are cleared
+    let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
+    Some((value & mask, bits))
+}
+
+/// Four plain numbers from 0 to 255 between dots, with no leading zeros ("010" is read as 8 by some tools).
+fn read_ipv4_plain(text: &str) -> Option<u32> {
+    // the four parts
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    // each part a plain number, joined into one address
+    parts
+        .iter()
+        .try_fold(0u32, |acc, p| Some(acc << 8 | number(p)?))
+}
+
+/// The whole internet: what an address means when tools could read it in more than one way.
+const ANYWHERE: (u32, u32) = (0, u32::MAX);
+
+/// An address target written in numbers, as the lowest and highest address it can reach. Reads "10.20.0.0/24",
+/// "10.20.0.0-10.30.0.0", octet ranges and lists ("10.20.0.1-50", "8,10.20.0.5", "10.20.*.1", "10.30.0.5-"), and,
+/// when `sure` (after "http:" or in a host argument), the short and number forms browsers accept ("10.20.5",
+/// "167772165", "0x0a140005"). Inside a network command, a number of 8 digits or more or "0x" with hex digits is an
+/// address too. A form tools read in different ways (a leading zero, "0x" in an octet) counts as the whole internet.
+/// None when the text is not an address at all ("1.2.3" as a version number).
+fn read_target(text: &str, sure: bool, in_net: bool) -> Option<(u32, u32)> {
+    // "a/bits": a range
+    if let Some((address, bits)) = text.split_once('/') {
+        // the start, read the same way
+        let (low, _) = read_target(address, sure, in_net)?;
+        // bits that are not a number from 0 to 32 make it unclear
+        let Some(bits) = bits.parse::<u8>().ok().filter(|b| *b <= 32) else {
+            return Some(ANYWHERE);
+        };
+        // the range from its first to its last address
+        let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
+        return Some((low & mask, (low & mask) | !mask));
+    }
+    // "a.b.c.d-e.f.g.h": a range between two whole addresses
+    if let Some((a, b)) = text.split_once('-') {
+        if let (Some(a), Some(b)) = (read_ipv4_plain(a), read_ipv4_plain(b)) {
+            return Some(if a <= b { (a, b) } else { ANYWHERE });
+        }
+    }
+    // the parts between dots
+    let parts: Vec<&str> = text.split('.').collect();
+    // a single number or hex number: an address only after "http:", in a host argument or in a network command
+    if parts.len() == 1 {
+        let p = parts[0];
+        let digits = !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        let hex = p
+            .strip_prefix("0x")
+            .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let address = (sure && (digits || hex)) || (in_net && ((digits && p.len() >= 8) || hex));
+        return address.then_some(ANYWHERE);
+    }
+    // a form with "x" in it (hex octets): read differently by different tools
+    if parts.iter().any(|p| p.contains('x')) {
+        return (sure || in_net || parts.len() == 4).then_some(ANYWHERE);
+    }
+    // 2 or 3 parts ("10.20.5", "8.8.2056"): short forms that browsers and ping read as addresses
+    if parts.len() != 4 {
+        let big = parts
+            .iter()
+            .any(|p| p.parse::<u32>().is_ok_and(|n| n > 255));
+        return (sure || (in_net && big)).then_some(ANYWHERE);
+    }
+    // true when the text uses range or list marks (then a mistake in it is unclear, not ordinary text)
+    let ranged = text.contains(['-', ',', '*']);
+    // four parts, each a number, a range, a list, "*" or "-"
+    let mut low = 0u32;
+    let mut high = 0u32;
+    for p in parts {
+        // "010": some tools read a leading zero as octal (8), so the address could be anywhere
+        if p.len() > 1 && p.starts_with('0') && p.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(ANYWHERE);
+        }
+        // the lowest and highest value this part allows
+        let Some((a, b)) = read_octet(p) else {
+            // a part over 255 in a plain address ("10.0.19045.1234") is a version number, unless the host is certain
+            return (sure || ranged).then_some(ANYWHERE);
+        };
+        low = low << 8 | a;
+        high = high << 8 | b;
+    }
+    Some((low, high))
+}
+
+/// One part of a numbered address as its lowest and highest value: "20", "1-50", "20,30", "*", "-", "5-", "-9".
+/// None for a mistake, a leading zero or a number over 255.
+fn read_octet(part: &str) -> Option<(u32, u32)> {
+    // the lowest and highest value over every item of a list
+    let mut low = u32::MAX;
+    let mut high = 0;
+    for item in part.split(',') {
+        // each item: "*", a range "a-b" (either end may be missing), or one number
+        let (a, b) = if item == "*" {
+            (0, 255)
+        } else if let Some((a, b)) = item.split_once('-') {
+            (
+                if a.is_empty() { 0 } else { number(a)? },
+                if b.is_empty() { 255 } else { number(b)? },
+            )
+        } else {
+            let n = number(item)?;
+            (n, n)
+        };
+        // a backwards range is a mistake
+        if a > b {
+            return None;
+        }
+        low = low.min(a);
+        high = high.max(b);
+    }
+    // an empty part is a mistake
+    (low <= high).then_some((low, high))
+}
+
+/// One number of an address from 0 to 255. A leading zero ("010") is read as octal by some tools, so it is refused.
+fn number(text: &str) -> Option<u32> {
+    // digits only, at most 3, and no leading zero
+    if text.is_empty()
+        || text.len() > 3
+        || !text.bytes().all(|b| b.is_ascii_digit())
+        || (text.len() > 1 && text.starts_with('0'))
+    {
+        return None;
+    }
+    // the value, if it fits an address
+    text.parse::<u32>().ok().filter(|n| *n <= 255)
+}
+
+/// An IPv6 address written out in full as eight numbers ("fe80::1" is fe80, 0, 0, 0, 0, 0, 0, 1), with an IPv4
+/// address at the end allowed ("::ffff:8.8.8.8"). Only text with two colons or more counts, and a group may hold at
+/// most 4 hex digits, so times like "10:20:30" read as an address only when they really are one.
+fn read_ipv6(text: &str) -> Option<[u16; 8]> {
+    // the address without a zone ("%eth0")
+    let text = text.split('%').next().unwrap_or(text);
+    // only hex digits, colons and (for an IPv4 ending) dots, with at least two colons
+    if text.matches(':').count() < 2
+        || !text
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+    {
+        return None;
+    }
+    // an IPv4 address at the end becomes the last two numbers
+    let (text, tail4): (&str, Vec<u16>) = match text.rsplit_once(':') {
+        Some((head, last)) if last.contains('.') => {
+            let v4 = read_ipv4_plain(last)?;
+            (head, vec![(v4 >> 16) as u16, (v4 & 0xffff) as u16])
+        }
+        _ => (text, Vec::new()),
+    };
+    // "64:ff9b::8.8.8.8" was cut at its last colon, leaving "64:ff9b:": put the "::" back together
+    let joined;
+    let text = if !tail4.is_empty() && text.ends_with(':') && !text.ends_with("::") {
+        joined = format!("{text}:");
+        joined.as_str()
+    } else {
+        text
+    };
+    // dots anywhere else are a mistake
+    if text.contains('.') {
+        return None;
+    }
+    // one side's numbers (an empty side has none)
+    let read = |side: &str| -> Option<Vec<u16>> {
+        if side.is_empty() {
+            return Some(Vec::new());
+        }
+        side.split(':')
+            .map(|g| {
+                if g.is_empty() || g.len() > 4 {
+                    None
+                } else {
+                    u16::from_str_radix(g, 16).ok()
+                }
+            })
+            .collect()
+    };
+    // the parts before and after "::"; with an IPv4 ending, a "::" right before it leaves an empty side
+    let (head, tail) = match text.split_once("::") {
+        Some((h, t)) => (read(h)?, Some(read(t)?)),
+        None => (read(text)?, None),
+    };
+    // the full list of numbers on each side, with the IPv4 ending added at the very end
+    let (head, tail) = match tail {
+        Some(mut t) => {
+            t.extend(&tail4);
+            (head, Some(t))
+        }
+        None => {
+            let mut h = head;
+            h.extend(&tail4);
+            (h, None)
+        }
+    };
+    // the full address: eight numbers, the gap of "::" filled with zeros
+    let mut out = [0u16; 8];
+    match tail {
+        Some(tail) if head.len() + tail.len() < 8 => {
+            out[..head.len()].copy_from_slice(&head);
+            out[8 - tail.len()..].copy_from_slice(&tail);
+        }
+        None if head.len() == 8 => out.copy_from_slice(&head),
+        _ => return None,
+    }
+    Some(out)
+}
