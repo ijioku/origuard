@@ -73,6 +73,8 @@ the agent should keep that clock right.
 A scope can be signed by the owner, like a sealed envelope: `origuard-licence sign-scope <private key file> <rules file>`
 prints the scope line with `signed <signature>` at the end, to paste back in. If anyone changes one system or the date
 afterwards, the signature no longer matches and the rules don't load. Only the owner keys built into OriGuard are trusted.
+A signed scope must have an end date, so an old signed line copied in from an earlier job stops working once it ends
+(a signature can't be taken back before then, so keep end dates short).
 Whoever runs the agent can set `ORIGUARD_REQUIRE_SIGNED_SCOPE=1`, and then a rules file with an unsigned scope, or with
 no scope, doesn't load either, so a scope can't be quietly swapped for an unsigned one.
 With `audit_log=`, each log line also names the scope the call was checked against and says `"scope_check": "inside"`

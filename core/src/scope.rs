@@ -45,6 +45,18 @@ pub fn signed_message(listed: &[String], ends_on: Option<&str>) -> String {
 /// The environment setting that makes a signed scope required (set by whoever runs the agent, not in the rules).
 pub const REQUIRE_SIGNED: &str = "ORIGUARD_REQUIRE_SIGNED_SCOPE";
 
+/// True if whoever runs the agent set ORIGUARD_REQUIRE_SIGNED_SCOPE to anything but empty, 0, false, no or off.
+/// On unless clearly off, so a typo like "yes" or "true" never leaves it quietly off.
+pub fn signed_required() -> bool {
+    // the setting's value in small letters, without spaces (missing reads as empty)
+    let value = std::env::var(REQUIRE_SIGNED)
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    // anything that isn't clearly "off" turns it on
+    !["", "0", "false", "no", "off"].contains(&value.as_str())
+}
+
 /// Split "signed <signature>" off the end of a scope line. Gives the rest of the line and the signature, if any.
 pub(crate) fn split_signed(entries: &str) -> Result<(&str, Option<String>), String> {
     // only look after the last quote, so a host can never be read as the word "signed"

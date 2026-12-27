@@ -23,6 +23,7 @@ fn main() -> ExitCode {
                 })
                 .map(|key| println!("{key}"))
         }
+        // sign a rules file's scope line with the private key (owner only, on the owner's PC)
         ["sign-scope", file, rules] => sign_scope(file, rules),
         ["check", key] => show(origuard_licence::check(key, origuard_licence::today())),
         ["check", key, public] => show(origuard_licence::check_with(
@@ -64,8 +65,19 @@ fn sign_scope(key_file: &str, rules_file: &str) -> Result<(), String> {
         )
         .collect::<Vec<_>>()
         .join("\n");
-    // read the rules the same way the guard will; a mistake in them is shown and nothing is signed
-    let rules = origuard_core::parse_rules(&unsigned, rules_file).map_err(|e| e.to_string())?;
+    // a private key file given as the rules file (the two swapped) is refused without showing any of it
+    if looks_like_private_key(&text) {
+        return Err("the rules file looks like a private key: give the key file first, then the rules file".into());
+    }
+    // read the rules the same way the guard will; on a mistake only the count is shown, never the lines,
+    // so nothing secret that ended up in the wrong file is ever printed
+    let rules = origuard_core::parse_rules(&unsigned, rules_file).map_err(|e| {
+        format!("the rules file has {} mistake(s); run `origuard check` on it to see them", e.errors.len())
+    })?;
+    // a signed scope must have an end date (the guard refuses one without)
+    if rules.scope.as_ref().is_some_and(|s| s.ends_on().is_none()) {
+        return Err("add an end date to the scope line first, like until 2027-01-31".into());
+    }
     // the scope line must be there
     let scope = rules
         .scope
@@ -93,14 +105,30 @@ fn sign_scope(key_file: &str, rules_file: &str) -> Result<(), String> {
 
 /// A scope line without its old "signed <signature>" ending (unchanged if it has none).
 fn strip_old_signature(line: &str) -> String {
-    // the last word "signed" with spaces round it, after the last quote
+    // only look after the last quote, so a host is never cut
     let after_quotes = line.rfind(['"', '\'']).map_or(0, |i| i + 1);
-    match line[after_quotes..].to_ascii_lowercase().rfind(" signed ") {
+    // the tail with only A-Z made small, so positions match the line byte for byte
+    let tail = line[after_quotes..].to_ascii_lowercase();
+    // the last word "signed" with any space or tab before and after it
+    let at = tail
+        .match_indices("signed")
+        .map(|(i, _)| i)
+        .filter(|&i| i > 0 && tail[..i].ends_with(char::is_whitespace) && tail[i + 6..].starts_with(char::is_whitespace))
+        .last();
+    match at {
         // keep what came before it
-        Some(at) => line[..after_quotes + at].to_string(),
+        Some(at) => line[..after_quotes + at].trim_end().to_string(),
         // no old signature
         None => line.to_string(),
     }
+}
+
+/// True if a file's text is one line of 43 base64 letters: the shape of an OriGuard private key file.
+fn looks_like_private_key(text: &str) -> bool {
+    // the text without spaces or line breaks round it
+    let t = text.trim();
+    // a 32-byte key in base64 without padding is 43 letters of A-Z, a-z, 0-9, - and _
+    t.len() == 43 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn keygen(file: &str) -> Result<(), String> {

@@ -240,11 +240,22 @@ fn signed_scopes_in_rules() {
     // a signature with the wrong length or letters is refused before it is even checked
     let short = format!("{} signed xyz", line.rsplit_once(" signed ").unwrap().0);
     assert!(origuard_core::parse_rules(&short, "t").is_err());
+    // review finding: a signed scope with no end date (an old line reused forever) is refused, even with a good signature
+    let forever = signed_line(&["app.client.com"], None);
+    assert!(origuard_core::parse_rules(&forever, "t").is_err());
+    // a tab before "signed" reads the same as a space
+    assert!(origuard_core::parse_rules(&line.replacen(" signed ", "\tsigned ", 1), "t").is_ok());
     // with a signed scope required, an unsigned scope or no scope at all stops the rules from loading
     std::env::set_var(origuard_core::scope::REQUIRE_SIGNED, "1");
     let unsigned = origuard_core::parse_rules("protect: scope \"app.client.com\"", "t");
     let missing = origuard_core::parse_rules("default = allow", "t");
     let signed = origuard_core::parse_rules(&line, "t");
+    // review finding: "yes" or "true" also turns the setting on, and "0" or "off" turns it off
+    std::env::set_var(origuard_core::scope::REQUIRE_SIGNED, "Yes");
+    let yes = origuard_core::parse_rules("default = allow", "t");
+    std::env::set_var(origuard_core::scope::REQUIRE_SIGNED, "off");
+    let off = origuard_core::parse_rules("default = allow", "t");
     std::env::remove_var(origuard_core::scope::REQUIRE_SIGNED);
     assert!(unsigned.is_err() && missing.is_err() && signed.is_ok());
+    assert!(yes.is_err() && off.is_ok());
 }

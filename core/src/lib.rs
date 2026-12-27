@@ -1474,7 +1474,6 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     errors.push(format!("{source} line {number}: write one protect: scope line, with every system in it"));
                     continue;
                 }
-                // "until 2027-01-31" at the end: after that day every call that names a system is blocked
                 // "signed <signature>" at the very end: the owner's stamp on the whole scope
                 let (entries, signature) = match scope::split_signed(entries) {
                     Ok(split) => split,
@@ -1483,6 +1482,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                         continue;
                     }
                 };
+                // "until 2027-01-31" before it: after that day every call that names a system is blocked
                 let (entries, ends) = match scope::split_until(entries) {
                     Ok(split) => split,
                     Err(problem) => {
@@ -1516,6 +1516,11 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 scope.ends = ends;
                 // a signature must match the exact entries and date, or the rules don't load
                 if let Some(signature) = signature {
+                    // a signed scope must end, so an old signed line copied in from an earlier job stops working
+                    if scope.ends.is_none() {
+                        errors.push(format!("{source} line {number}: a signed protect: scope needs an end date (until 2027-01-31), so an old signed line can't be reused forever"));
+                    }
+                    // the exact text the owner signed: every entry and the end date
                     let message = scope::signed_message(scope.listed(), scope.ends_on());
                     match scope::check_signature(&message, &signature) {
                         Ok(()) => scope.signed = true,
@@ -1651,11 +1656,9 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
     }
     // whoever runs the agent can require a signed scope (ORIGUARD_REQUIRE_SIGNED_SCOPE=1), so an unsigned or
     // missing scope line can't be slipped into the rules file
-    if std::env::var(scope::REQUIRE_SIGNED).is_ok_and(|v| v.trim() == "1")
-        && !rules.scope.as_ref().is_some_and(|s| s.signed)
-    {
+    if scope::signed_required() && !rules.scope.as_ref().is_some_and(|s| s.signed) {
         errors.push(format!(
-            "{source}: a signed protect: scope line is required here ({}=1), and this file has none",
+            "{source}: a signed protect: scope line is required here ({} is set), and this file has none",
             scope::REQUIRE_SIGNED
         ));
     }
