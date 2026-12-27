@@ -1578,6 +1578,15 @@ impl Rules {
         if said.is_some() {
             return Policy::Block;
         }
+        // a link can't be hidden inside a tool's arguments, so with any `protect: links` an off-list link blocks the call
+        if let Some(links) = self.links.as_ref() {
+            if args
+                .iter()
+                .any(|(_, v)| links.find(&strip_invisible(v.as_ref())))
+            {
+                return Policy::Block;
+            }
+        }
         for (key, list) in &self.conditions {
             if *key != name && !(is_pattern(key) && wildcard_match(&name, key)) {
                 continue;

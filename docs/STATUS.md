@@ -51,7 +51,11 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
-   - Red team: `python tests/test_red_team.py --report`. 235 attacks, 227 stopped (round 7 on Dec 22 added 21 tries
+   - Red team: `python tests/test_red_team.py --report`. 245 attacks, 237 stopped (a Claude review of the link lock on
+     Dec 27 found 10 more ways round it: curly quotes or backticks inside a name, a tab or line break inside a tool's
+     address, a tool call when links are only hidden, `//` after a comma or backtick, `\x2e` and octal escapes, full-width
+     dots; all 10 now stopped. Still let through on purpose: a link after a `/` inside an allowed link's own address.
+     Round 7 on Dec 22 added 21 tries
      against the link lock and moved one old gap to it; 20 of those 22 stopped. Round 6 on Dec 22 added 14 tries
      against order rules, 13 stopped; the other is a reading tool the rules don't name. Round 5 on Dec 22 added 6 approval
      tricks, all stopped: an approval function that answers "no", 1 or a fake-true object no longer counts as yes;

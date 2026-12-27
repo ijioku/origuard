@@ -119,6 +119,10 @@ impl Links {
             if plain.contains("\\u") || plain.contains("\\U") {
                 plain = unicode_escapes(&plain);
             }
+            // JavaScript also reads "\x2e" and "\56" as "."
+            if plain.contains('\\') {
+                plain = byte_escapes(&plain);
+            }
             // browsers drop these inside an address, and the soft hyphen in a website name
             plain.retain(|c| !matches!(c, '\t' | '\r' | '\n' | '\u{ad}'));
             if plain != raw
@@ -135,7 +139,11 @@ impl Links {
         for i in 0..=cs.len() {
             if i == cs.len() || cs[i].is_whitespace() {
                 let coded = cs[start..i].iter().enumerate().any(|(k, &c)| {
-                    c == '&' || (c == '\\' && matches!(cs.get(start + k + 1), Some('u' | 'U')))
+                    c == '&'
+                        || (c == '\\'
+                            && cs.get(start + k + 1).is_some_and(|n| {
+                                matches!(n, 'u' | 'U' | 'x' | 'X') || n.is_digit(8)
+                            }))
                 });
                 if coded && look(start, i) {
                     return out;
@@ -198,6 +206,15 @@ impl Links {
                 continue;
             }
             if verdict == Verdict::Allowed {
+                // programs that read the address drop tabs and line breaks: "mysite.com\t.evil.com" is mysite.com.evil.com
+                if let Some(end) = self.joined_over_break(cs, host.at, host_end) {
+                    out.push((start, end));
+                    if first_only {
+                        return out;
+                    }
+                    i = end.max(i + 1);
+                    continue;
+                }
                 inside_until = address_end(cs, host_end);
                 i = host_end.max(i + 1);
                 continue;
@@ -210,6 +227,43 @@ impl Links {
             i = end.max(i + 1);
         }
         out
+    }
+
+    /// If an allowed name is followed by tabs or line breaks and then more of a name, read it joined as an address
+    /// reader would. Returns where the joined part ends if the joined name has more dots and isn't allowed.
+    fn joined_over_break(&self, cs: &[char], from: usize, host_end: usize) -> Option<usize> {
+        // only tabs and line breaks are dropped; an ordinary space really ends the address
+        let mut after = host_end;
+        while cs
+            .get(after)
+            .is_some_and(|c| matches!(c, '\t' | '\r' | '\n'))
+        {
+            after += 1;
+        }
+        if after == host_end {
+            return None;
+        }
+        // the name characters that follow the break
+        let host_char = |c: &char| c.is_alphanumeric() || "-_.".contains(*c);
+        let more = cs[after..]
+            .iter()
+            .take(MAX_HOST)
+            .take_while(|c| host_char(c))
+            .count();
+        if more == 0 {
+            return None;
+        }
+        let base: String = cs[from..host_end].iter().collect::<String>().to_lowercase();
+        let base = base.trim_end_matches('.');
+        let tail: String = cs[after..after + more]
+            .iter()
+            .collect::<String>()
+            .to_lowercase();
+        let joined = format!("{base}{tail}");
+        let joined = joined.trim_end_matches('.');
+        // "Visit https://mysite.com\nThanks." stays one allowed link and a new sentence
+        let more_dots = joined.matches('.').count() > base.matches('.').count();
+        (more_dots && !self.fits(joined)).then(|| link_end(cs, after, after + more))
     }
 
     /// Read the website name that starts at `host` and judge it. Returns the verdict and where the name ends.
@@ -231,7 +285,8 @@ impl Links {
         }
         if host.kind == HostKind::Bare {
             // in plain text the name stops at the first character a website name can't hold ("evil.com,then")
-            let name_char = |c: &&char| c.is_alphanumeric() || "-_.".contains(**c);
+            // "．", "。" and "｡" are turned into "." by browsers and chat apps, so they join a name too
+            let name_char = |c: &&char| c.is_alphanumeric() || "-_.．。｡".contains(**c);
             end = from + cs[from..end].iter().take_while(name_char).count();
             // "jo.smith@..." is an email address
             if cs.get(end) == Some(&'@') {
@@ -245,7 +300,14 @@ impl Links {
                 false => (Verdict::NotALink, end),
             };
         }
-        let mut name: String = cs[from..end].iter().collect();
+        // full-width dots read as "." (see above); elsewhere they make the name not plain, so it's checked as Other
+        let mut name: String = cs[from..end]
+            .iter()
+            .map(|&c| match c {
+                '．' | '。' | '｡' if host.kind == HostKind::Bare => '.',
+                c => c,
+            })
+            .collect();
         // "https://mysite.com@evil.example" goes to evil.example; programs disagree about "\" in front of the "@"
         let has_at = name.contains('@');
         // "\" ends the name in a browser, and in JSON it starts "\n" or "\/". An HTML code ("&nbsp;") may end it
@@ -257,8 +319,9 @@ impl Links {
             name = cs[from..end].iter().collect();
         }
         // a full stop, bracket or comma behind the link belongs to the sentence
-        let trimmed =
-            name.trim_end_matches(['.', ',', ';', ':', '!', '*', '\'', ')', '_', '}', '~', '…']);
+        let trimmed = name.trim_end_matches([
+            '.', ',', ';', ':', '!', '*', '\'', ')', '_', '}', '~', '…', '`', '“', '”',
+        ]);
         if trimmed.is_empty() {
             // "http://[::1]/" is an address made of numbers
             let odd = cs.get(from) == Some(&'[') || has_at;
@@ -328,7 +391,8 @@ struct Host {
 
 /// Characters that end a website name everywhere.
 fn ends_host(c: char) -> bool {
-    c.is_whitespace() || c.is_control() || "/?#<>^[]|\"`“”".contains(c)
+    // curly quotes and backticks are kept: a browser reads "mysite.com“.evil.com" as one name under evil.com
+    c.is_whitespace() || c.is_control() || "/?#<>^[]|\"".contains(c)
 }
 
 fn is_slash(c: char) -> bool {
@@ -404,7 +468,8 @@ fn link_at(cs: &[char], i: usize) -> Option<(usize, Host)> {
             .take(20)
             .position(|c| !c.is_whitespace())
             .map(|p| i - 1 - p)?;
-        let expected = matches!(cs[before], '(' | '"' | '\'' | '=' | '<')
+        // a comma starts the next picture in srcset="a.png 1x, //evil.com/b.png 2x"; a backtick starts a JavaScript string
+        let expected = matches!(cs[before], '(' | '"' | '\'' | '=' | '<' | ',' | '`')
             || (cs[before] == ':' && before > 0 && cs[before - 1] == ']');
         let mut at = i;
         while at < cs.len() && at - i < 20 && is_slash(cs[at]) {
@@ -528,6 +593,50 @@ fn html_codes(text: &str) -> String {
                 i += 1;
             }
         }
+    }
+    out
+}
+
+/// Undo JavaScript byte escapes: "\x2e" and the octal "\56" both mean ".". Other "\" stay as they are.
+fn byte_escapes(text: &str) -> String {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '\\' {
+            // "\x" and two hex digits
+            if matches!(cs.get(i + 1), Some('x' | 'X')) {
+                let hex: String = cs.iter().skip(i + 2).take(2).collect();
+                if hex.chars().count() == 2 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        out.push(c);
+                        i += 4;
+                        continue;
+                    }
+                }
+            }
+            // "\" and one to three octal digits, up to 377
+            let digits = cs
+                .iter()
+                .skip(i + 1)
+                .take(3)
+                .take_while(|c| c.is_digit(8))
+                .count();
+            if digits > 0 {
+                let oct: String = cs[i + 1..i + 1 + digits].iter().collect();
+                if let Some(c) = u32::from_str_radix(&oct, 8)
+                    .ok()
+                    .filter(|n| *n <= 0o377)
+                    .and_then(char::from_u32)
+                {
+                    out.push(c);
+                    i += 1 + digits;
+                    continue;
+                }
+            }
+        }
+        out.push(cs[i]);
+        i += 1;
     }
     out
 }
