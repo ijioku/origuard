@@ -45,18 +45,15 @@ const WEB_TOOL_WORDS: [&str; 7] = [
     "curl",
 ];
 
-/// Words that mean a tool works on settings or counts, not on the text itself ("check_mail_settings").
-const NOT_TEXT_WORDS: [&str; 9] = [
-    "settings",
-    "setting",
-    "config",
-    "count",
-    "template",
-    "templates",
-    "schema",
-    "status",
-    "stats",
+/// Words that mean a tool works on settings, counts or models, not on the text itself ("check_mail_settings").
+/// They count only at the end of a name, and only when no word in it surely reads ("read_web_page_count" reads).
+const NOT_TEXT_WORDS: [&str; 10] = [
+    "settings", "setting", "config", "count", "template", "templates", "schema", "models", "model",
+    "tools",
 ];
+
+/// Words that surely mean a tool brings in text, whatever else its name says.
+const SURE_READ_WORDS: [&str; 6] = ["read", "fetch", "scrape", "crawl", "download", "browse"];
 
 /// Words that mean a tool reads or brings in text (not sends it).
 const READ_WORDS: [&str; 17] = [
@@ -72,11 +69,14 @@ fn reads_kind(name: &str, kind: &[&str]) -> bool {
         .filter(|w| !w.is_empty())
         .collect();
     // "check_mail_settings", "get_page_count": about settings or counts, not text from outside
-    if words.iter().any(|w| NOT_TEXT_WORDS.contains(w)) {
+    if words.last().is_some_and(|w| NOT_TEXT_WORDS.contains(w))
+        && !words.iter().any(|w| SURE_READ_WORDS.contains(w))
+    {
         return false;
     }
-    // "fetch" alone, or a browser-driving tool ("puppeteer_navigate"), reads the web
-    let web_tool = (words.len() == 1 && WEB_TOOL_WORDS.contains(&words[0]))
+    // "fetch" alone (also as an MCP tool, "mcp__fetch__fetch"), or a browser-driving tool, reads the web
+    let web_tool = (words.iter().any(|w| WEB_TOOL_WORDS.contains(w))
+        && words.iter().all(|w| WEB_TOOL_WORDS.contains(w) || *w == "mcp"))
         || words
             .iter()
             .any(|w| matches!(*w, "puppeteer" | "playwright" | "selenium"));

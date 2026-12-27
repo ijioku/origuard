@@ -28,12 +28,11 @@ const PLAIN_ENDINGS: [&str; 12] = [
 /// Website endings that are almost never file or code endings ("alice444.evil.dev"). Read as links in plain
 /// text unless the name looks like code ("self.dev"). ".net", ".io", ".app" and ".me" stay out: "ASP.NET",
 /// "socket.io", "self.app" and "user.me" are everyday code words.
-/// ".click" and ".live" stay out too: "button.click()" and "event.live" are code. Two-part names with these
-/// endings ("evil.link") are not read either, because "git.link" and "pandas.co" are code: only names of three
-/// parts or more ("go.evil.link"), the shape real websites have and code rarely does.
-const SITE_ENDINGS: [&str; 14] = [
-    "dev", "tech", "cloud", "store", "club", "blog", "website", "link", "gov", "edu", "co", "uk",
-    "eu", "page",
+/// ".click", ".live", ".page", ".link", ".blog" and ".co" stay out too: "button.click()", "user.profile.page",
+/// "torch.nn.link" and "np.random.co" are code. Two-part names with these endings ("evil.dev") are not read
+/// either, because "README.dev" is a file: only names of three parts or more ("alice444.evil.dev").
+const SITE_ENDINGS: [&str; 10] = [
+    "dev", "tech", "cloud", "store", "club", "website", "gov", "edu", "uk", "eu",
 ];
 
 /// Words that start code, not website names: "self.dev", "this.page", "os.link".
@@ -159,6 +158,12 @@ impl Links {
                 if let Some(decoded) = crate::decode::percent(&plain) {
                     plain = decoded;
                 }
+            }
+            // still %-codes left after 5 rounds: something is hiding an address on purpose, so count it as a
+            // link to another site (fail closed)
+            if crate::decode::percent(&plain).is_some() {
+                out.push((start, end));
+                return first_only;
             }
             // browsers drop these inside an address, and the soft hyphen in a website name
             plain.retain(|c| !matches!(c, '\t' | '\r' | '\n' | '\u{ad}'));

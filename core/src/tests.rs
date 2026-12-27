@@ -1432,6 +1432,14 @@ fn shell_forms_read_like_a_shell() {
     // a huge number of choices turns into one "*" (stricter, never looser)
     let many = format!("x{}", "{a,b}".repeat(8));
     assert_eq!(crate::shell_forms(&many).len(), 2);
+    // "$'\\x2e'" and "$'\\056'" are dots, "{d..f}" is any of d to f, and "\\" before a line break drops both
+    assert!(crate::shell_forms("/app/$'\\x2e'env").contains(&"/app/.env".to_string()));
+    assert!(crate::shell_forms("/app/$'\\056env'").contains(&"/app/.env".to_string()));
+    assert!(crate::shell_forms("/app/.{d..f}nv").contains(&"/app/.*nv".to_string()));
+    assert!(crate::shell_forms("/app/.en\\\nv").contains(&"/app/.env".to_string()));
+    // a huge value never writes out its choices: everything between the braces becomes "**", quickly
+    let huge = "{a,b}".repeat(20_000);
+    assert_eq!(crate::shell_forms(&huge)[0], "**");
     // a "{" with no "," or no "}" is a plain character
     assert!(crate::shell_forms("a{b}c").contains(&"a{b}c".to_string()));
     assert!(crate::shell_forms("a{b,c").contains(&"a{b,c".to_string()));

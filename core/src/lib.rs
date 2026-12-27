@@ -839,6 +839,25 @@ fn wider_patterns(patterns: Vec<String>) -> Vec<String> {
 
 /// Other ways to write the same file, for block-lists: "C:\\a\\.env", "/a/%2eenv", "/a/.env/", "/a/.env::$DATA", "/a/．env".
 /// Quoted names inside a list or object count one by one. `actual` is already in small letters.
+/// A path with its "." and ".." folders worked out ("/a/x/../b/./c" -> "/a/b/c"); ".." past the start stays.
+fn resolve_dots(path: &str) -> String {
+    // the folders kept so far
+    let mut kept: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            // "." is the same folder
+            "." => {}
+            // ".." goes up one folder, if there is one to leave
+            ".." if kept.last().is_some_and(|k| !k.is_empty() && *k != "..") => {
+                kept.pop();
+            }
+            // any other folder or name is kept
+            other => kept.push(other),
+        }
+    }
+    kept.join("/")
+}
+
 fn same_path(actual: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in actual.split([',', ';', '\n', '\r', '"', '\'', '{', '}', '[', ']']) {
@@ -864,7 +883,9 @@ fn same_path(actual: &str) -> Vec<String> {
             .filter_map(|m| p.find(m))
             .min()
             .unwrap_or(p.len());
-        for form in [p.as_str(), &p[..cut]] {
+        // "/home/user/x/../secret.txt" is "/home/user/secret.txt": work out "." and ".." folders too
+        let resolved = resolve_dots(&p);
+        for form in [p.as_str(), &p[..cut], resolved.as_str()] {
             let form = form
                 .trim_matches(is_space)
                 .trim_end_matches([' ', '.', '/']);
@@ -1093,31 +1114,109 @@ pub fn shell_overlap(value: &str, pattern: &str) -> bool {
     overlap(value, pattern, !value.contains("**"))
 }
 
-/// What a shell could turn a value into before a tool sees it: quotes and "\" dropped, invisible and control
-/// characters dropped, "[^a]" read as "[!a]", and "{a,b}" written out as each choice. Too many choices
-/// (over 64) turn the braces into "*" instead, which can only make a block-list stricter.
+/// What a shell could turn a value into before a tool sees it: quotes and "\\" dropped, "$'\\x2e'" decoded,
+/// invisible and control characters dropped, "[^a]" read as "[!a]", "{d..f}" read as "*", and "{a,b}" written out
+/// as each choice. Too many choices turn the braces into "**" instead, which can only make a block-list stricter.
 pub fn shell_forms(value: &str) -> Vec<String> {
-    // the value as it came, and with quotes, "\" escapes and control characters taken out
+    // the value as it came, and as the shell would hand it on
+    let forms = [value.replace("[^", "[!"), shell_plain(value).replace("[^", "[!")];
+    // each form with range braces read as "*" and the other braces written out
+    let mut out = Vec::new();
+    for form in forms {
+        out.extend(expand_braces(&range_braces_to_star(&form), 64));
+    }
+    out
+}
+
+/// A value as a shell hands it on: quotes dropped, "$'...'" decoded ("\\x2e" is "."), "\\" escapes and a
+/// "\\" at a line's end dropped, and control characters dropped.
+fn shell_plain(value: &str) -> String {
+    // the result, and the characters still to read
     let mut plain = String::new();
-    let mut chars = value.chars();
+    let mut chars = value.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
+            // "$'...'": the shell decodes "\\x2e", "\\056" and the like inside these quotes
+            '$' if chars.peek() == Some(&'\'') => {
+                // step past the opening quote, then decode up to the closing one
+                chars.next();
+                while let Some(d) = chars.next() {
+                    match d {
+                        // the closing quote ends it
+                        '\'' => break,
+                        // an escape: "\\x" and hex digits, digits for a byte, or the next character as it is
+                        '\\' => plain.extend(ansi_escape(&mut chars)),
+                        // control characters never reach the name
+                        d if d.is_control() => {}
+                        // any other character stays
+                        d => plain.push(d),
+                    }
+                }
+            }
             // a shell drops quotes: '.e''nv' and ".e""nv" are .env
             '\'' | '"' => {}
-            // "\n" is a plain "n" to a shell (a Windows path is read as a path elsewhere)
-            '\\' => plain.extend(chars.next()),
+            // "\\n" is a plain "n"; a "\\" before a line break (or any control character) drops both
+            '\\' => plain.extend(chars.next().filter(|n| !n.is_control())),
             // a zero byte or other control character never reaches the file name
             c if c.is_control() => {}
             // every other character stays
             c => plain.push(c),
         }
     }
-    // "[^a]" means "not a" in bash, like "[!a]"
-    let forms = [value.replace("[^", "[!"), plain.replace("[^", "[!")];
-    // each form with its braces written out
-    let mut out = Vec::new();
-    for form in forms {
-        out.extend(expand_braces(&form, 64));
+    plain
+}
+
+/// One escape inside "$'...'" (after its "\\"): "x2e" is ".", "056" is ".", "n" is a line break (dropped later).
+fn ansi_escape(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<char> {
+    // the letter or digit after the "\\"
+    let first = chars.next()?;
+    // read up to `max` digits in `radix` (hex or octal) and turn them into one character
+    let mut number = |radix: u32, max: usize, start: Option<u32>| {
+        let mut n = start.unwrap_or(0);
+        for _ in 0..max {
+            match chars.peek().and_then(|c| c.to_digit(radix)) {
+                Some(d) => {
+                    n = n * radix + d;
+                    chars.next();
+                }
+                None => break,
+            }
+        }
+        char::from_u32(n)
+    };
+    match first {
+        // "\\x2e": up to two hex digits
+        'x' => number(16, 2, None),
+        // "\\056": up to three octal digits (the first one already read)
+        d if d.is_digit(8) => number(8, 2, d.to_digit(8)),
+        // any other escape: the character itself
+        other => Some(other),
+    }
+}
+
+/// "{d..f}" and "{1..9}" (bash ranges) read as "*", which stands for every name in the range and more.
+fn range_braces_to_star(text: &str) -> String {
+    // the result, and the characters to read
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        // a "{" whose matching "}" comes before any other "{" or ",", with ".." inside
+        if chars[i] == '{' {
+            let close = chars[i + 1..].iter().position(|&c| matches!(c, '{' | '}' | ','));
+            if let Some(k) = close.filter(|&k| chars[i + 1 + k] == '}') {
+                let inside: String = chars[i + 1..i + 1 + k].iter().collect();
+                if inside.contains("..") {
+                    // the whole range becomes one "*", and reading goes on after its "}"
+                    out.push('*');
+                    i += k + 2;
+                    continue;
+                }
+            }
+        }
+        // any other character stays
+        out.push(chars[i]);
+        i += 1;
     }
     out
 }
@@ -1125,7 +1224,18 @@ pub fn shell_forms(value: &str) -> Vec<String> {
 /// "{a,b}" written out as each choice ("x{a,b}y" -> "xay", "xby"); nested braces too. Over `max` choices
 /// in all, every brace group becomes "*" instead, which stands for every choice and more.
 fn expand_braces(text: &str, max: usize) -> Vec<String> {
-    // every choice, or the whole text with "*" for its braces when there are too many
+    // more than 8 "{" or a very long value: don't write out choices at all (that could take too long);
+    // everything from the first "{" to the last "}" becomes "**", which stands for any choice
+    if text.matches('{').count() > 8 || text.len() > 2000 {
+        if let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) {
+            if a < b {
+                return vec![format!("{}**{}", &text[..a], &text[b + 1..])];
+            }
+        }
+        // a "{" with no "}" after it is a plain character
+        return vec![text.to_string()];
+    }
+    // every choice, or the whole text with "**" for its braces when there are too many
     let mut out = Vec::new();
     match brace_choices(text, max, &mut out) {
         true => out,
@@ -1147,7 +1257,9 @@ fn brace_choices(text: &str, max: usize, out: &mut Vec<String>) -> bool {
     let after: String = chars[end + 1..].iter().collect();
     // each choice in the group, with the rest of the text written out too
     for w in cuts.windows(2) {
+        // the text of this one choice, between its "{" or "," and the next "," or "}"
         let choice: String = chars[w[0] + 1..w[1]].iter().collect();
+        // write it out with the rest; stop as soon as there are too many choices
         if !brace_choices(&format!("{before}{choice}{after}"), max, out) {
             return false;
         }
@@ -1186,14 +1298,15 @@ fn brace_group(text: &str) -> Option<(usize, Vec<usize>, usize)> {
     None
 }
 
-/// Every brace group with choices turned into "*" ("x{a,b}y{c,d}" -> "x*y*").
+/// Every brace group with choices turned into "**" ("x{a,b}y{c,d}" -> "x**y**"): "**" crosses folders too, so it
+/// stands for every choice, even one with a "/" in it.
 fn braces_to_star(text: &str) -> String {
     // replace groups one by one until none is left
     let mut text = text.to_string();
     while let Some((start, _, end)) = brace_group(&text) {
         let chars: Vec<char> = text.chars().collect();
         text = format!(
-            "{}*{}",
+            "{}**{}",
             chars[..start].iter().collect::<String>(),
             chars[end + 1..].iter().collect::<String>()
         );

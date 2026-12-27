@@ -57,9 +57,12 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      (`.dev`, `.tech`, `.store`...) are read as links, with code words like `self.dev` left alone; order rules count
      every reader of the same kind (`fetch_page` after `read_web`). A Claude review then found 7 more ways round
      (shell braces, quotes and escapes, `[^`, deep %-codes, unnamed readers like `fetch`, `www.` in a path) and false
-     alarms on code (`button.click()`, `git.link`); all fixed. 428 of 435 stopped, 119 of 119 ordinary texts. The 7
-     left: 6 need the meaning check or native Yoruba speakers, and two-part names with rare endings (`evil.link`)
-     stay unread because they look like code (see docs/SCOREBOARD.md).
+     alarms on code (`button.click()`, `git.link`); all fixed. A second review found 7 more (a crash on huge brace
+     values, `{d..f}` ranges, `$'\x2e'` quotes, a `\` before a line break, 6 layers of %-codes, `../` folder hops,
+     more reader names, and code like `torch.nn.link`); all fixed. 438 of 445 stopped, 120 of 120 ordinary texts.
+     The 7 left: 6 need the meaning check or native Yoruba speakers, and plain-text names ending .link, .co, .page
+     or .blog stay unread because they look like code (see docs/SCOREBOARD.md). `$HOME` and `~` are not expanded,
+     because the guard can't know whose home folder a tool will use: write rules with `*/.ssh/*`, not full paths.
    - Scope profile (27 Dec, Dozen's ask for security teams): `protect: scope "app.client.com", "*.client.com", "10.20.0.0/16"`
      blocks a tool call that names any other system. It reads URLs, network commands and their proxy options, IPv4 ranges
      and nmap lists, IPv6 and odd address forms; unclear addresses count as outside. A Claude review found 6 ways out and

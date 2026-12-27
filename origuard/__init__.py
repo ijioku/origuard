@@ -464,6 +464,22 @@ def _wider_patterns(patterns):
 
 
 # Other ways to write the same file, for block-lists (see the Rust engine's same_path)
+# A path with its "." and ".." folders worked out ("/a/x/../b/./c" -> "/a/b/c"); ".." past the start stays
+def _resolve_dots(path):
+    kept = []
+    for part in path.split("/"):
+        # "." is the same folder
+        if part == ".":
+            continue
+        # ".." goes up one folder, if there is one to leave
+        if part == ".." and kept and kept[-1] not in ("", ".."):
+            kept.pop()
+        # any other folder or name is kept
+        else:
+            kept.append(part)
+    return "/".join(kept)
+
+
 def _same_path(actual):
     out = []
     for item in re.split(r"[,;\n\r\"'{}\[\]]", actual):
@@ -475,38 +491,115 @@ def _same_path(actual):
         p = re.sub("/+", "/", p.replace("\\", "/"))
         # what comes behind these is not part of the file's name for at least some programs
         cut = min([p.index(m) for m in ("\0", "?", "#", "::") if m in p] or [len(p)])
-        for form in (p, p[:cut]):
+        # "/home/user/x/../secret.txt" is "/home/user/secret.txt": work out "." and ".." folders too
+        for form in (p, p[:cut], _resolve_dots(p)):
             form = form.strip().rstrip(" ./")
             if form and form not in out:
                 out.append(form)
     return out
 
 
-# What a shell could turn a value into: quotes, "\" escapes and control characters dropped, "[^a]" read as
-# "[!a]", and "{a,b}" written out as each choice (over 64 choices, the braces become "*"). Same as the Rust engine.
+# What a shell could turn a value into: quotes and "\\" dropped, "$'\\x2e'" decoded, control characters dropped,
+# "[^a]" read as "[!a]", "{d..f}" read as "*", and "{a,b}" written out (too many choices: "**"). Same as the Rust engine.
 def _shell_forms(value):
-    # the value with quotes, escapes and control characters taken out
+    # the value as it came, and as the shell would hand it on
+    forms = [value.replace("[^", "[!"), _shell_plain(value).replace("[^", "[!")]
+    # each form with range braces read as "*" and the other braces written out
+    return [out for form in forms for out in _expand_braces(_range_braces_to_star(form), 64)]
+
+
+# True for a control character, the same ones as Rust's char::is_control (below 32, and 127 to 159)
+def _is_control(c):
+    return ord(c) < 32 or 127 <= ord(c) <= 159
+
+
+# A value as a shell hands it on: quotes dropped, "$'...'" decoded, "\\" escapes and line-end "\\" dropped
+def _shell_plain(value):
+    # the result, and where we are in the value
     plain, i = [], 0
     while i < len(value):
+        # the next character, and move past it
         c = value[i]
         i += 1
+        # "$'...'": the shell decodes "\\x2e", "\\056" and the like inside these quotes
+        if c == "$" and value[i:i + 1] == "'":
+            i += 1
+            while i < len(value):
+                d = value[i]
+                i += 1
+                # the closing quote ends it
+                if d == "'":
+                    break
+                # an escape: decode it, then go on after it
+                if d == "\\":
+                    ch, i = _ansi_escape(value, i)
+                    if ch is not None:
+                        plain.append(ch)
+                # control characters never reach the name; any other character stays
+                elif not _is_control(d):
+                    plain.append(d)
+            continue
         # a shell drops quotes
         if c in "'\"":
             continue
-        # "\n" is a plain "n" to a shell
+        # "\\n" is a plain "n"; a "\\" before a line break (or any control character) drops both
         if c == "\\":
             if i < len(value):
-                plain.append(value[i])
+                if not _is_control(value[i]):
+                    plain.append(value[i])
                 i += 1
             continue
-        # a control character (Rust's is_control: below 32, and 127 to 159) never reaches the file name
-        if ord(c) < 32 or 127 <= ord(c) <= 159:
+        # a control character never reaches the file name
+        if _is_control(c):
             continue
         # every other character stays
         plain.append(c)
-    # "[^a]" means "not a" in bash, like "[!a]"; then the braces written out
-    forms = [value.replace("[^", "[!"), "".join(plain).replace("[^", "[!")]
-    return [out for form in forms for out in _expand_braces(form, 64)]
+    return "".join(plain)
+
+
+# One escape inside "$'...'" starting at `i` (after its "\\"): ("." , new i) for "x2e" or "056"
+def _ansi_escape(value, i):
+    # nothing after the "\\"
+    if i >= len(value):
+        return None, i
+    first = value[i]
+    i += 1
+
+    # read up to `most` digits in `base` and turn them into one character
+    def number(base, digits, most, n):
+        nonlocal i
+        for _ in range(most):
+            if i < len(value) and value[i].lower() in digits:
+                n = n * base + int(value[i], base)
+                i += 1
+            else:
+                break
+        return chr(n)
+    # "\\x2e": up to two hex digits
+    if first == "x":
+        return number(16, "0123456789abcdef", 2, 0), i
+    # "\\056": up to three octal digits (the first one already read)
+    if first in "01234567":
+        return number(8, "01234567", 2, int(first)), i
+    # any other escape: the character itself
+    return first, i
+
+
+# "{d..f}" and "{1..9}" (bash ranges) read as "*", which stands for every name in the range and more
+def _range_braces_to_star(text):
+    out, i = [], 0
+    while i < len(text):
+        # a "{" whose matching "}" comes before any other "{" or ",", with ".." inside
+        if text[i] == "{":
+            m = re.match(r"\{([^{},]*)\}", text[i:])
+            if m and ".." in m.group(1):
+                out.append("*")
+                i += m.end()
+                continue
+        # any other character stays
+        out.append(text[i])
+        i += 1
+    return "".join(out)
 
 
 # The first "{...}" with a "," at its own level: (start, places of "{", each "," and "}", end), or None
@@ -532,18 +625,25 @@ def _brace_group(text):
     return None
 
 
-# Every brace group with choices turned into "*" ("x{a,b}y{c,d}" -> "x*y*")
+# Every brace group with choices turned into "**" ("x{a,b}y{c,d}" -> "x**y**"): "**" crosses folders too
 def _braces_to_star(text):
+    # the first group, then the next, until none is left
     group = _brace_group(text)
     while group is not None:
+        # where the group starts and ends
         start, _, end = group
-        text = text[:start] + "*" + text[end + 1:]
+        # the group becomes "**"
+        text = text[:start] + "**" + text[end + 1:]
         group = _brace_group(text)
     return text
 
 
 # "{a,b}" written out as each choice; nested braces too. Over `limit` choices in all, every group becomes "*".
 def _expand_braces(text, limit):
+    # more than 8 "{" or a very long value: write out nothing; from the first "{" to the last "}" becomes "**"
+    if text.count("{") > 8 or len(text) > 2000:
+        a, b = text.find("{"), text.rfind("}")
+        return [text[:a] + "**" + text[b + 1:]] if -1 < a < b else [text]
     # every choice written out, stopping as soon as there are too many
     out = []
 
@@ -553,6 +653,7 @@ def _expand_braces(text, limit):
         if group is None:
             out.append(t)
             return len(out) <= limit
+        # where the group starts, its "{", "," and "}" places, and where it ends
         start, cuts, end = group
         # each choice in the group, with the rest of the text written out too
         return all(walk(t[:start] + t[a + 1:b] + t[end + 1:]) for a, b in zip(cuts, cuts[1:]))
@@ -683,7 +784,7 @@ def _value_matches(op, expected, actual):
                 return True
             # "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops quotes,
             # so a value it would change counts if it could name anything the block-list names (as in Rust)
-            if any(c in s_actual for c in "*?[{'\"\\") or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in s_actual):
+            if any(c in s_actual for c in "*?[{'\"\\") or any(_is_control(c) for c in s_actual):
                 forms = [f for v in [s_actual] + _same_path(s_actual) for f in _shell_forms(v)]
                 return any(fits(f) or any(_patterns_overlap(f, p, "**" not in f) for p in patterns) for f in forms)
             return False
