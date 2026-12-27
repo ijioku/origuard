@@ -55,6 +55,13 @@ jobs:
         run: ORIGUARD_PURE_PYTHON=1 python -m pytest -q
       - name: Worked examples (proof that each guardrail really works)
         run: python examples/proof.py
+      - name: Attack scoreboard (reruns every attack; docs/SCOREBOARD.md must match)
+        run: |
+          python tests/test_red_team.py --scoreboard --check
+          python tests/test_red_team.py --scoreboard >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
       - name: JavaScript / TypeScript tests
         working-directory: bindings/node
         run: |
