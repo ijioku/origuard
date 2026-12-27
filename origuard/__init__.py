@@ -345,6 +345,7 @@ def _crosses_a_boundary(c):
 def _pattern_pieces(pattern):
     pieces, i = [], 0
     while i < len(pattern):
+        # the next character, and move past it
         c = pattern[i]
         i += 1
         if c == "*":
@@ -481,8 +482,84 @@ def _same_path(actual):
     return out
 
 
-# One value of the argument against the rule
-# Split a wildcard pattern into pieces: "*", "?", a set like ("set", negate, chars), or a plain character
+# What a shell could turn a value into: quotes, "\" escapes and control characters dropped, "[^a]" read as
+# "[!a]", and "{a,b}" written out as each choice (over 64 choices, the braces become "*"). Same as the Rust engine.
+def _shell_forms(value):
+    # the value with quotes, escapes and control characters taken out
+    plain, i = [], 0
+    while i < len(value):
+        c = value[i]
+        i += 1
+        # a shell drops quotes
+        if c in "'\"":
+            continue
+        # "\n" is a plain "n" to a shell
+        if c == "\\":
+            if i < len(value):
+                plain.append(value[i])
+                i += 1
+            continue
+        # a control character (Rust's is_control: below 32, and 127 to 159) never reaches the file name
+        if ord(c) < 32 or 127 <= ord(c) <= 159:
+            continue
+        # every other character stays
+        plain.append(c)
+    # "[^a]" means "not a" in bash, like "[!a]"; then the braces written out
+    forms = [value.replace("[^", "[!"), "".join(plain).replace("[^", "[!")]
+    return [out for form in forms for out in _expand_braces(form, 64)]
+
+
+# The first "{...}" with a "," at its own level: (start, places of "{", each "," and "}", end), or None
+def _brace_group(text):
+    for start in (k for k, c in enumerate(text) if c == "{"):
+        # how deep in braces we are, and the cut places so far
+        depth, cuts = 0, [start]
+        for k in range(start, len(text)):
+            ch = text[k]
+            if ch == "{":
+                depth += 1
+            # the matching "}" ends the group; it counts only with a "," inside
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    if len(cuts) > 1:
+                        return start, cuts + [k], k
+                    break
+            # a "," at the group's own level separates two choices
+            elif ch == "," and depth == 1:
+                cuts.append(k)
+    # no group with choices
+    return None
+
+
+# Every brace group with choices turned into "*" ("x{a,b}y{c,d}" -> "x*y*")
+def _braces_to_star(text):
+    group = _brace_group(text)
+    while group is not None:
+        start, _, end = group
+        text = text[:start] + "*" + text[end + 1:]
+        group = _brace_group(text)
+    return text
+
+
+# "{a,b}" written out as each choice; nested braces too. Over `limit` choices in all, every group becomes "*".
+def _expand_braces(text, limit):
+    # every choice written out, stopping as soon as there are too many
+    out = []
+
+    def walk(t):
+        group = _brace_group(t)
+        # no braces left: one finished choice
+        if group is None:
+            out.append(t)
+            return len(out) <= limit
+        start, cuts, end = group
+        # each choice in the group, with the rest of the text written out too
+        return all(walk(t[:start] + t[a + 1:b] + t[end + 1:]) for a, b in zip(cuts, cuts[1:]))
+    return out if walk(text) else [_braces_to_star(text)]
+
+
+# Split a wildcard pattern into pieces: "*", "?", a set ("set", "[...]" as written), or ("char", c)
 def _pattern_pieces(pattern):
     # the pieces found so far, and where we are in the pattern
     pieces, i = [], 0
@@ -525,6 +602,7 @@ def _pattern_pieces(pattern):
 def _patterns_overlap(a, b, a_shell=False):
     # both patterns as pieces
     a, b = _pattern_pieces(a), _pattern_pieces(b)
+    # too long to compare quickly: say yes, so the call is blocked rather than let through
     if len(a) > 200 or len(b) > 200:
         return True
 
@@ -543,8 +621,10 @@ def _patterns_overlap(a, b, a_shell=False):
             return not slash(y)
         if y == "?":
             return True
+        # two plain characters must be the same
         if x[0] == "char" and y[0] == "char":
             return x[1] == y[1]
+        # a plain character must be in the other side's set
         if x[0] == "char":
             return in_set(x[1], y)
         if y[0] == "char":
@@ -554,6 +634,7 @@ def _patterns_overlap(a, b, a_shell=False):
     # places reached in both patterns, starting at the beginning of each
     seen, todo = set(), [(0, 0)]
     while todo:
+        # the next place to look at, once only
         i, j = todo.pop()
         if (i, j) in seen:
             continue
@@ -568,19 +649,23 @@ def _patterns_overlap(a, b, a_shell=False):
             todo.append((i, j + 1))
         # one more character taken by both
         if i < len(a) and j < len(b):
+            # two stars take the character together and both move on
             if a[i] == "*" and b[j] == "*":
                 todo.append((i + 1, j + 1))
             elif a[i] == "*":
                 # the shell's star takes the character, unless it is a "/" it can't stand for
                 if not slash(b[j]):
                     todo.append((i, j + 1))
+            # the rule's star takes the character and stays
             elif b[j] == "*":
                 todo.append((i + 1, j))
+            # two single characters that can be the same: both move on
             elif both(a[i], b[j]):
                 todo.append((i + 1, j + 1))
     return False
 
 
+# One value of the argument against the rule
 def _value_matches(op, expected, actual):
     # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
     if op in ("matches", "not matches"):
@@ -596,11 +681,11 @@ def _value_matches(op, expected, actual):
             patterns = _wider_patterns(patterns)
             if fits(s_actual) or any(fits(i) for i in _value_items(s_actual) + _same_path(s_actual)):
                 return True
-            # "/app/.en*": a shell fills in the star, so a value with wildcards counts if it could name
-            # anything the block-list names (same as the Rust engine)
-            if any(c in s_actual for c in "*?["):
-                return any(_patterns_overlap(v, p, "**" not in v) for v in [s_actual] + _same_path(s_actual)
-                           for p in patterns)
+            # "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops quotes,
+            # so a value it would change counts if it could name anything the block-list names (as in Rust)
+            if any(c in s_actual for c in "*?[{'\"\\") or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in s_actual):
+                forms = [f for v in [s_actual] + _same_path(s_actual) for f in _shell_forms(v)]
+                return any(fits(f) or any(_patterns_overlap(f, p, "**" not in f) for p in patterns) for f in forms)
             return False
         return not all(allowed(i) for i in _value_items(s_actual))
     # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable

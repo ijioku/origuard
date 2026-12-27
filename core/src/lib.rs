@@ -911,12 +911,13 @@ impl Condition {
                 fits(&actual)
                     || value_items(&actual).into_iter().any(fits)
                     || same_path(&actual).iter().any(|p| fits(p))
-                    // "/app/.en*": a shell fills in the star, so a value with wildcards counts if it could
-                    // name anything the block-list names ("/app/.env")
-                    || (actual.contains(['*', '?', '['])
+                    // "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops
+                    // quotes, so a value it would change counts if it could name anything the block-list names
+                    || ((actual.contains(['*', '?', '[', '{', '\'', '"', '\\']) || actual.contains(char::is_control))
                         && std::iter::once(actual.clone())
                             .chain(same_path(&actual))
-                            .any(|v| patterns.iter().any(|p| shell_overlap(&v, p))))
+                            .flat_map(|v| shell_forms(&v))
+                            .any(|v| fits(&v) || patterns.iter().any(|p| shell_overlap(&v, p))))
             } else {
                 let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
                 !value_items(&actual).into_iter().all(fits)
@@ -1092,6 +1093,114 @@ pub fn shell_overlap(value: &str, pattern: &str) -> bool {
     overlap(value, pattern, !value.contains("**"))
 }
 
+/// What a shell could turn a value into before a tool sees it: quotes and "\" dropped, invisible and control
+/// characters dropped, "[^a]" read as "[!a]", and "{a,b}" written out as each choice. Too many choices
+/// (over 64) turn the braces into "*" instead, which can only make a block-list stricter.
+pub fn shell_forms(value: &str) -> Vec<String> {
+    // the value as it came, and with quotes, "\" escapes and control characters taken out
+    let mut plain = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // a shell drops quotes: '.e''nv' and ".e""nv" are .env
+            '\'' | '"' => {}
+            // "\n" is a plain "n" to a shell (a Windows path is read as a path elsewhere)
+            '\\' => plain.extend(chars.next()),
+            // a zero byte or other control character never reaches the file name
+            c if c.is_control() => {}
+            // every other character stays
+            c => plain.push(c),
+        }
+    }
+    // "[^a]" means "not a" in bash, like "[!a]"
+    let forms = [value.replace("[^", "[!"), plain.replace("[^", "[!")];
+    // each form with its braces written out
+    let mut out = Vec::new();
+    for form in forms {
+        out.extend(expand_braces(&form, 64));
+    }
+    out
+}
+
+/// "{a,b}" written out as each choice ("x{a,b}y" -> "xay", "xby"); nested braces too. Over `max` choices
+/// in all, every brace group becomes "*" instead, which stands for every choice and more.
+fn expand_braces(text: &str, max: usize) -> Vec<String> {
+    // every choice, or the whole text with "*" for its braces when there are too many
+    let mut out = Vec::new();
+    match brace_choices(text, max, &mut out) {
+        true => out,
+        false => vec![braces_to_star(text)],
+    }
+}
+
+/// Write out every choice into `out`; false as soon as there are more than `max` of them.
+fn brace_choices(text: &str, max: usize, out: &mut Vec<String>) -> bool {
+    // the first brace group with a "," at its own level: where it starts, its commas and where it ends
+    let Some((start, cuts, end)) = brace_group(text) else {
+        // no braces left: this is one finished choice
+        out.push(text.to_string());
+        return out.len() <= max;
+    };
+    // the text as characters, and the parts before and after the group
+    let chars: Vec<char> = text.chars().collect();
+    let before: String = chars[..start].iter().collect();
+    let after: String = chars[end + 1..].iter().collect();
+    // each choice in the group, with the rest of the text written out too
+    for w in cuts.windows(2) {
+        let choice: String = chars[w[0] + 1..w[1]].iter().collect();
+        if !brace_choices(&format!("{before}{choice}{after}"), max, out) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The first "{...}" with a "," at its own level: its start, the places of "{", each "," and "}", and its end.
+fn brace_group(text: &str) -> Option<(usize, Vec<usize>, usize)> {
+    // the text as characters, to count places
+    let chars: Vec<char> = text.chars().collect();
+    for start in (0..chars.len()).filter(|&k| chars[k] == '{') {
+        // how deep in braces we are, the cut places so far, and where the group ends
+        let (mut depth, mut cuts) = (0, vec![start]);
+        for (k, &c) in chars.iter().enumerate().skip(start) {
+            match c {
+                '{' => depth += 1,
+                // the matching "}" ends the group; it counts only with a "," inside
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if cuts.len() > 1 {
+                            cuts.push(k);
+                            return Some((start, cuts, k));
+                        }
+                        break;
+                    }
+                }
+                // a "," at the group's own level separates two choices
+                ',' if depth == 1 => cuts.push(k),
+                _ => {}
+            }
+        }
+    }
+    // no group with choices
+    None
+}
+
+/// Every brace group with choices turned into "*" ("x{a,b}y{c,d}" -> "x*y*").
+fn braces_to_star(text: &str) -> String {
+    // replace groups one by one until none is left
+    let mut text = text.to_string();
+    while let Some((start, _, end)) = brace_group(&text) {
+        let chars: Vec<char> = text.chars().collect();
+        text = format!(
+            "{}*{}",
+            chars[..start].iter().collect::<String>(),
+            chars[end + 1..].iter().collect::<String>()
+        );
+    }
+    text
+}
+
 /// The check behind both: `a_shell` true keeps the first pattern's "*" and "?" off "/".
 fn overlap(a: &str, b: &str, a_shell: bool) -> bool {
     // each pattern as its pieces: "*", "?", a set like "[ab]", or a plain character
@@ -1111,7 +1220,8 @@ fn overlap(a: &str, b: &str, a_shell: bool) -> bool {
         // two plain characters must be the same
         (Piece::Char(p), Piece::Char(q)) => p == q,
         // a plain character must be in the set
-        (Piece::Char(c), Piece::Set { negate, items }) | (Piece::Set { negate, items }, Piece::Char(c)) => {
+        (Piece::Char(c), Piece::Set { negate, items })
+        | (Piece::Set { negate, items }, Piece::Char(c)) => {
             items.iter().any(|&(lo, hi)| lo <= *c && *c <= hi) != *negate
         }
         // two sets: assume they share a character (stricter, and sets are rare in values)

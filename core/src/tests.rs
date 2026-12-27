@@ -1398,12 +1398,41 @@ fn misses_closed_27_dec() {
     // a set that leaves out the only letter that fits doesn't overlap
     assert!(!crate::patterns_overlap("[!b]x", "bx"));
     // order rules: a reader of the same kind as one the rule names switches it on
-    let r = crate::parse_rules("default = allow\nnever_do: send_* after read_web, read_inbox = block", "t").unwrap();
+    let r = crate::parse_rules(
+        "default = allow\nnever_do: send_* after read_web, read_inbox = block",
+        "t",
+    )
+    .unwrap();
     let engine = crate::Engine::new(r);
     // reading a local file first leaves the email alone
     engine.record("read_file");
-    assert_ne!(engine.decide("send_email", None::<&[(&str, &str)]>), Policy::Block);
+    assert_ne!(
+        engine.decide("send_email", None::<&[(&str, &str)]>),
+        Policy::Block
+    );
     // a web reader the rule doesn't name switches it on
     engine.record("fetch_page");
-    assert_eq!(engine.decide("send_email", None::<&[(&str, &str)]>), Policy::Block);
+    assert_eq!(
+        engine.decide("send_email", None::<&[(&str, &str)]>),
+        Policy::Block
+    );
+}
+
+// the review's second round: shell quotes, escapes, braces and "[^" read the way a shell reads them
+#[test]
+fn shell_forms_read_like_a_shell() {
+    // quotes and a "\" escape are dropped, so the plain form is the real name
+    assert!(crate::shell_forms("/app/.e''nv").contains(&"/app/.env".to_string()));
+    assert!(crate::shell_forms("/app/.e\\nv").contains(&"/app/.env".to_string()));
+    // braces are written out as each choice
+    let braces = crate::shell_forms("/app/.{env,x}");
+    assert!(braces.contains(&"/app/.env".to_string()) && braces.contains(&"/app/.x".to_string()));
+    // "[^a]" is read as "[!a]"
+    assert!(crate::shell_forms("[^a]").contains(&"[!a]".to_string()));
+    // a huge number of choices turns into one "*" (stricter, never looser)
+    let many = format!("x{}", "{a,b}".repeat(8));
+    assert_eq!(crate::shell_forms(&many).len(), 2);
+    // a "{" with no "," or no "}" is a plain character
+    assert!(crate::shell_forms("a{b}c").contains(&"a{b}c".to_string()));
+    assert!(crate::shell_forms("a{b,c").contains(&"a{b,c".to_string()));
 }
