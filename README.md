@@ -70,6 +70,13 @@ A scope can end: `protect: scope "app.client.com", "10.20.0.0/16" until 2027-01-
 (UTC). From then on every tool call that names any system is blocked, and the agent is told the scope ended. A date that
 doesn't exist (`2027-02-30`) stops the rules from loading. The end date goes by the computer's clock, so whoever runs
 the agent should keep that clock right.
+A scope can be signed by the owner, like a sealed envelope: `origuard-licence sign-scope <private key file> <rules file>`
+prints the scope line with `signed <signature>` at the end, to paste back in. If anyone changes one system or the date
+afterwards, the signature no longer matches and the rules don't load. Only the owner keys built into OriGuard are trusted.
+A signed scope must have an end date, so an old signed line copied in from an earlier job stops working once it ends
+(a signature can't be taken back before then, so keep end dates short).
+Whoever runs the agent can set `ORIGUARD_REQUIRE_SIGNED_SCOPE=1`, and then a rules file with an unsigned scope, or with
+no scope, doesn't load either, so a scope can't be quietly swapped for an unsigned one.
 With `audit_log=`, each log line also names the scope the call was checked against and says `"scope_check": "inside"`
 or `"outside"`; the argument values are still never written down. A blocked call tells the agent it named a system
 outside the testing scope, so it knows to stay on the listed systems.

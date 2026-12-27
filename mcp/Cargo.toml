@@ -13,4 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 origuard-core = { path = "../core" }
+# checks the owner's signature on a signed protect: scope line
+origuard-licence = { path = "../licence" }
 serde_json = "1"

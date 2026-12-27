@@ -357,6 +357,7 @@ name = "origuard-gatekeeper"
 version = "0.10.0"
 dependencies = [
  "origuard-core",
+ "origuard-licence",
  "serde_json",
 ]
 
@@ -376,6 +377,7 @@ name = "origuard-mcp"
 version = "0.10.0"
 dependencies = [
  "origuard-core",
+ "origuard-licence",
  "serde_json",
 ]
 
@@ -387,6 +389,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "origuard-core",
+ "origuard-licence",
 ]
 
 [[package]]

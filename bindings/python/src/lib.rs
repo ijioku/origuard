@@ -281,6 +281,8 @@ fn check_licence(
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // signed scopes are checked with the owner's built-in public keys (set once, before any rules are read)
+    core::scope::set_signature_check(origuard_licence::check_scope);
     m.add_function(wrap_pyfunction!(parse_rules, m)?)?;
     m.add_function(wrap_pyfunction!(check_licence, m)?)?;
     m.add_class::<Engine>()?;

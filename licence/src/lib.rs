@@ -135,6 +135,48 @@ pub fn sign(
     Ok(format!("{signed}.{}", B64.encode(sig.to_bytes())))
 }
 
+/// Sign a scope's text (owner only, on the owner's own computer). `secret` is the private key in base64.
+/// Gives the signature in base64, to put at the end of the scope line after the word "signed".
+pub fn sign_scope(secret: &str, message: &str) -> Result<String, String> {
+    // the private key file's text, read as base64
+    let bytes = B64
+        .decode(secret.trim())
+        .map_err(|_| "the private key is damaged")?;
+    // an Ed25519 private key is exactly 32 bytes
+    let bytes = <[u8; 32]>::try_from(bytes).map_err(|_| "the private key is damaged")?;
+    // sign the exact scope text, and write the signature as base64 (86 letters)
+    Ok(B64.encode(
+        SigningKey::from_bytes(&bytes)
+            .sign(message.as_bytes())
+            .to_bytes(),
+    ))
+}
+
+/// True if one of the given public keys made this signature for this exact scope text.
+pub fn check_scope_with(message: &str, signature: &str, public_keys: &[&str]) -> bool {
+    // a damaged signature never matches
+    let Some(sig) = B64
+        .decode(signature)
+        .ok()
+        .and_then(|b| Signature::from_slice(&b).ok())
+    else {
+        return false;
+    };
+    // any one of the owner's keys may have made it; strict checking refuses odd forms of the same signature
+    public_keys.iter().any(|pk| {
+        B64.decode(pk)
+            .ok()
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+            .is_some_and(|vk| vk.verify_strict(message.as_bytes(), &sig).is_ok())
+    })
+}
+
+/// The scope checker each OriGuard program hands to the engine: the owner's built-in public keys only.
+pub fn check_scope(message: &str, signature: &str) -> bool {
+    check_scope_with(message, signature, PUBLIC_KEYS)
+}
+
 /// A new key pair: (private, public), both base64.
 pub fn keygen() -> Result<(String, String), String> {
     let mut seed = [0u8; 32];

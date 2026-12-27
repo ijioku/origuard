@@ -1251,11 +1251,23 @@ def parse_rules(text, source="<rules>"):
         # any other line is a mistake: a rule that isn't read must never be skipped quietly (same as the Rust engine)
         else:
             errors.append(f"{source} line {number}: {_not_a_rule(line)}")
+    # a signed scope is required here, but plain Python can't check signatures: refuse rather than run without one
+    if _signed_scope_required():
+        errors.append(f"{source}: a signed protect: scope line is required (ORIGUARD_REQUIRE_SIGNED_SCOPE), "
+                      "and only the Rust engine can check one")
     # refuse to start with broken rules, listing every mistake found
     if errors:
         raise ZenError("\n".join(errors))
     # hand back the finished rules
     return rules
+
+
+# True if whoever runs the agent set ORIGUARD_REQUIRE_SIGNED_SCOPE (any value but empty, 0, false, no or off)
+def _signed_scope_required():
+    # the setting's value in small letters, without spaces
+    value = os.environ.get("ORIGUARD_REQUIRE_SIGNED_SCOPE", "").strip().lower()
+    # on unless it is clearly off, so a typo like "yes" or "true" never leaves it quietly off
+    return value not in ("", "0", "false", "no", "off")
 
 
 def readable_variants(text):

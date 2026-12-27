@@ -57,7 +57,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      2 false alarms in the first version; all fixed. 39 scope attacks stopped, 25 ordinary texts pass. Part 2 (log lines):
      with audit_log=, each line names the scope and says inside or outside, never the values. Part 3 (end date):
      `... until 2027-01-31` blocks every call that names a system after that day (UTC); made-up dates are errors.
-     Not yet: signed scopes. Rust engine only; plain Python refuses the rule.
+     Part 4 (signed scopes, Dozen's pick 1 on 27 Dec): `origuard-licence sign-scope` stamps the scope with the owner's
+     key; any change to a system or the date stops the rules from loading. `ORIGUARD_REQUIRE_SIGNED_SCOPE=1` makes a
+     signed scope required. The engine keeps no crypto of its own: each program hands it the checker at start. Rust engine only; plain Python refuses the rule.
    - Weak spots closed (27 Dec, Dozen's ask): a banned phrase in a Caesar code (letters moved 1 to 25 places), a banned
      phrase of 4+ words with one extra word inside (not a 'not' word), a key written with spaces, tabs or commas between its
      letters, and Pig Latin. A Claude review found 5 more gaps in the first version; all fixed. 358 of 368 attacks stopped,

@@ -740,3 +740,63 @@ class ScopeEndTests(unittest.TestCase):
         Guard(text=self.rules("2028-02-29"))
         with self.assertRaises(ZenError):
             Guard(text=self.rules("2027-02-29"))
+
+
+# Signed scopes: the owner stamps the scope with a private key, and a changed scope stops the rules from loading
+@unittest.skipUnless(origuard.ENGINE == "rust", "protect: needs the Rust engine")
+class SignedScopeTests(unittest.TestCase):
+    # a signature of the right shape (86 base64 letters) that no owner key made
+    FAKE = "A" * 86
+
+    # a signature the owner's key didn't make stops the rules from loading
+    def test_wrong_signature_is_refused(self):
+        with self.assertRaises(ZenError) as e:
+            Guard(text=f'protect: scope "app.client.com" signed {self.FAKE}')
+        # the message says what went wrong
+        self.assertIn("doesn't match", str(e.exception))
+
+    # a damaged signature (wrong length or letters) is a clear mistake
+    def test_damaged_signature_is_refused(self):
+        # too short, a bad letter, and two words
+        for sig in ["abc", self.FAKE[:-1] + "!", self.FAKE + " extra"]:
+            with self.assertRaises(ZenError, msg=sig):
+                Guard(text=f'protect: scope "app.client.com" signed {sig}')
+
+    # with ORIGUARD_REQUIRE_SIGNED_SCOPE=1, an unsigned scope or no scope at all stops the rules from loading
+    def test_required_signature(self):
+        # set the requirement for this test only, the way whoever runs the agent would
+        old = os.environ.get("ORIGUARD_REQUIRE_SIGNED_SCOPE")
+        os.environ["ORIGUARD_REQUIRE_SIGNED_SCOPE"] = "1"
+        try:
+            # an unsigned scope, and a rules file with no scope
+            for text in ['protect: scope "app.client.com"', "default = allow"]:
+                with self.assertRaises(ZenError, msg=text):
+                    Guard(text=text)
+        finally:
+            # put the setting back as it was
+            if old is None:
+                del os.environ["ORIGUARD_REQUIRE_SIGNED_SCOPE"]
+            else:
+                os.environ["ORIGUARD_REQUIRE_SIGNED_SCOPE"] = old
+
+    # review finding: plain Python can't check signatures, so with the requirement on it refuses every rules file
+    def test_plain_python_refuses_when_required(self):
+        # set the requirement for this test only
+        old = os.environ.get("ORIGUARD_REQUIRE_SIGNED_SCOPE")
+        os.environ["ORIGUARD_REQUIRE_SIGNED_SCOPE"] = "true"
+        try:
+            # the plain-Python reader, called directly
+            with self.assertRaises(ZenError):
+                origuard._python["parse_rules"]("default = allow")
+        finally:
+            # put the setting back as it was
+            if old is None:
+                del os.environ["ORIGUARD_REQUIRE_SIGNED_SCOPE"]
+            else:
+                os.environ["ORIGUARD_REQUIRE_SIGNED_SCOPE"] = old
+
+    # without the requirement, an unsigned scope still works, and "signed" inside a host is just part of the host
+    def test_unsigned_still_works(self):
+        g = Guard(text='default = allow\nprotect: scope "signed.client.com"\n')
+        self.assertEqual(g.policy_for("http_get", {"url": "https://signed.client.com"}), "allow")
+        self.assertEqual(g.policy_for("http_get", {"url": "https://evil.example"}), "block")

@@ -17,6 +17,8 @@ impl Engine {
     /// Read rule text. Throws an Error listing every mistake (with line numbers) if the rules are broken.
     #[napi(constructor)]
     pub fn new(text: String, source: Option<String>) -> Result<Self> {
+        // signed scopes are checked with the owner's built-in public keys (the first call sets it; later ones do nothing)
+        core::scope::set_signature_check(origuard_licence::check_scope);
         let source = source.unwrap_or_else(|| "<text>".to_string());
         let rules = core::parse_rules(&text, &source)
             .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))?;
