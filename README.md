@@ -52,8 +52,10 @@ phone numbers of 10 to 15 digits), not every possible one. `protect:` needs the 
 A banned phrase (or a `protect: ... = block` kind) inside a tool's arguments blocks the call, so the AI can't say it through `send_email` instead.
 `protect: commands` blocks a tool call whose arguments hold a command that wrecks the computer: a recursive delete of `/`, `~`,
 `C:\` or another top folder, wiping or formatting a disk, writing straight onto a disk, a fork bomb, `chmod -R 777 /`, or code
-fetched from the web and run straight away (`curl ... | sh`, `iwr ... | iex`). It sees through `sudo`, quotes, `\`, full paths
-(`/bin/rm`), argument lists and base64. Ordinary commands such as `rm -rf build/` pass. It is designed to reduce risk:
+fetched from the web and run straight away (`curl ... | sh`, `iex (irm ...)`). It sees through `sudo`, `sh -c`, quotes, full
+paths, Windows paths, argument lists and base64. It reads every argument of a tool whose name says it runs commands
+(`run_shell`, `terminal`), and arguments named like a command (`command`, `cmd`, `args`) in any other tool. Ordinary commands
+such as `rm -rf build/` and `cd dist && rm -rf *` pass. Code in Python or other languages isn't read. It is designed to reduce risk:
 a list can't know every harmful command, so a general "run code" tool should still be `= ask`.
 
 `protect: injection` makes `guard.check_input(text)` look for known prompt-injection tricks in text the AI is about to read:

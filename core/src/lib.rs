@@ -1762,11 +1762,20 @@ impl Rules {
         }
         // `protect: commands`: a command that wrecks the computer blocks the call, in one value or split over several
         if self.check_commands {
-            let one = args
+            // the values to read: all of a shell tool's, or the ones named like a command ("command", "cmd",
+            // "args") in any other tool, so an email that only mentions "rm -rf /" can still be sent
+            let shell = commands::is_shell_tool(tool);
+            let values: Vec<&str> = args
                 .iter()
-                .any(|(_, v)| find_dangerous_command(v.as_ref()).is_some());
-            let joined: Vec<&str> = args.iter().map(|(_, v)| v.as_ref()).collect();
-            if one || (args.len() > 1 && find_dangerous_command(&joined.join(" ")).is_some()) {
+                .filter(|(k, _)| shell || commands::is_command_key(k.as_ref()))
+                .map(|(_, v)| v.as_ref())
+                .collect();
+            // one value holds a dangerous command
+            let one = values.iter().any(|v| find_dangerous_command(v).is_some());
+            // or the values joined hold one ("rm" in one argument, "-rf /" in the next)
+            let joined = values.len() > 1 && find_dangerous_command(&values.join(" ")).is_some();
+            // either way the call is blocked
+            if one || joined {
                 return Policy::Block;
             }
         }
