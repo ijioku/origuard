@@ -66,6 +66,10 @@ options), IPv4 ranges and lists, IPv6, and the odd forms browsers and tools acce
 `[.]`, %-codes, base64). An address that tools could read in more than one way counts as outside. In an argument named
 like `url` or `host`, every name is a host; elsewhere a name counts when it has a website ending, a path or a port.
 The scope only narrows what an agent may touch: it adds no attack abilities, and it can't be loosened with `= ask`.
+A scope can end: `protect: scope "app.client.com", "10.20.0.0/16" until 2027-01-31` works until the end of that day
+(UTC). From then on every tool call that names any system is blocked, and the agent is told the scope ended. A date that
+doesn't exist (`2027-02-30`) stops the rules from loading. The end date goes by the computer's clock, so whoever runs
+the agent should keep that clock right.
 With `audit_log=`, each log line also names the scope the call was checked against and says `"scope_check": "inside"`
 or `"outside"`; the argument values are still never written down. A blocked call tells the agent it named a system
 outside the testing scope, so it knows to stay on the listed systems.

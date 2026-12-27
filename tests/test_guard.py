@@ -688,3 +688,55 @@ class ScopeLogTests(unittest.TestCase):
         # blocked, the right message, and the log agrees
         self.assertIn("outside the testing scope", out)
         self.assertEqual(self.lines(path)[0]["scope_check"], "outside")
+
+
+# The scope's end date: after it, every call that names a system is blocked
+@unittest.skipUnless(origuard.ENGINE == "rust", "protect: needs the Rust engine")
+class ScopeEndTests(unittest.TestCase):
+    # a scope line with an end date
+    def rules(self, day):
+        return f'default = allow\nprotect: scope "app.client.com", "10.20.0.0/16" until {day}\n'
+
+    # before the end date the scope works as usual, and the log shows the date
+    def test_before_the_end_date(self):
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # a scope that ends far in the future
+        g = Guard(text=self.rules("2999-12-31"), audit_log=path)
+        # a listed website is fine, another one is not
+        self.assertEqual(g.policy_for("http_get", {"url": "https://app.client.com"}), "allow")
+        self.assertEqual(g.policy_for("http_get", {"url": "https://evil.example"}), "block")
+        # one call, so there is a log line to read
+        g.call("http_get", lambda url: None, url="https://app.client.com")
+        # the line names the end date and says it hasn't passed
+        line = json.loads(open(path, encoding="utf-8").read().splitlines()[0])
+        self.assertEqual((line["scope_ends"], line["scope_ended"]), ("2999-12-31", False))
+
+    # after the end date even a listed system is blocked, and the agent is told the scope ended
+    def test_after_the_end_date(self):
+        # a scope that ended long ago
+        g = Guard(text=self.rules("2020-01-31"))
+        # a listed website and a listed address are both blocked now
+        self.assertEqual(g.policy_for("http_get", {"url": "https://app.client.com"}), "block")
+        self.assertEqual(g.policy_for("terminal", {"command": "ssh root@10.20.0.7"}), "block")
+        # the message names the end date
+        self.assertIn("scope ended on 2020-01-31", g.call("http_get", lambda url: None, url="https://app.client.com"))
+        # a call that names no system at all still runs (reading a local note)
+        self.assertEqual(g.policy_for("write_note", {"text": "summary of findings"}), "allow")
+
+    # a wrong or made-up date is a mistake to fix, never a guess
+    def test_wrong_dates_are_errors(self):
+        # each of these must stop the rules from loading
+        for day in ["2027-02-30", "2027-13-01", "27-01-31", "2027-1-31", "tomorrow", "2027-01-31x", "1969-12-31", ""]:
+            with self.assertRaises(ZenError, msg=day):
+                Guard(text=self.rules(day))
+
+    # tricky purple-team cases: "until" inside a host name, and a leap day
+    def test_tricky_dates(self):
+        # "until" inside a quoted host is part of the host, not an end date
+        g = Guard(text='default = allow\nprotect: scope "until.client.com"\n')
+        self.assertEqual(g.policy_for("http_get", {"url": "https://until.client.com"}), "allow")
+        # 29 February exists in a leap year, and not in other years
+        Guard(text=self.rules("2028-02-29"))
+        with self.assertRaises(ZenError):
+            Guard(text=self.rules("2027-02-29"))

@@ -1387,6 +1387,11 @@ class Guard:
         if scope is not None:
             entry["scope"] = scope
             entry["scope_check"] = "outside" if self._outside_scope(details) else "inside"
+            # the end date, if the scope has one, and whether it has passed (then every system counts as outside)
+            ends = self._engine.scope_ends()
+            if ends is not None:
+                entry["scope_ends"] = ends
+                entry["scope_ended"] = self._engine.scope_ended()
         # add the line to the end of the log file
         with open(self.audit_log, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -1488,6 +1493,9 @@ class Guard:
         # only when the scope alone blocked it does the agent hear "outside the testing scope"
         # (a never_do block keeps its own message, so the agent doesn't just retry on a listed system)
         if outcome == "blocked" and self._engine is not None and self._engine.scope_is_reason(str(tool or name), args):
+            # after the end date the permission is over, so say that rather than "outside"
+            if self._engine.scope_ended():
+                return f"[BLOCKED] '{name}' names a system, and the testing scope ended on {self._engine.scope_ends()}. Not run."
             return f"[BLOCKED] '{name}' names a system outside the testing scope. Not run."
         if outcome == "blocked":
             return f"[BLOCKED] '{name}' is forbidden by the rules. Not run."

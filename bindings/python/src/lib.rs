@@ -157,6 +157,23 @@ impl Engine {
         }
     }
 
+    /// The scope's end date as written ("2027-01-31"), or None with no scope or no end date.
+    fn scope_ends(&self) -> Option<String> {
+        // the scope, then its end date, copied out as text
+        self.engine
+            .rules
+            .scope
+            .as_ref()?
+            .ends_on()
+            .map(str::to_string)
+    }
+
+    /// True once the scope's end date has passed (False with no scope or no end date).
+    fn scope_ended(&self) -> bool {
+        // asked of the scope itself, which reads the clock
+        self.engine.rules.scope.as_ref().is_some_and(|s| s.ended())
+    }
+
     /// True if the scope alone is why this call is blocked (the other rules would let it through).
     fn scope_is_reason(&self, tool: &str, args: Vec<(String, String)>) -> bool {
         // asked of the parsed rules; it never changes a decision, only the message the agent sees
