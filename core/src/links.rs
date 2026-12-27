@@ -25,6 +25,28 @@ const PLAIN_ENDINGS: [&str; 12] = [
     "com", "org", "info", "biz", "xyz", "top", "online", "site", "shop", "ng", "ru", "cn",
 ];
 
+/// Website endings that are almost never file or code endings ("alice444.evil.dev"). Read as links in plain
+/// text unless the name looks like code ("self.dev"). ".net", ".io", ".app" and ".me" stay out: "ASP.NET",
+/// "socket.io", "self.app" and "user.me" are everyday code words.
+const SITE_ENDINGS: [&str; 16] = [
+    "dev", "tech", "cloud", "store", "live", "club", "blog", "website", "link", "click", "gov", "edu",
+    "co", "uk", "eu", "page",
+];
+
+/// Words that start code, not website names: "self.dev", "this.page", "os.link".
+const CODE_WORDS: [&str; 16] = [
+    "self", "this", "os", "sys", "process", "window", "document", "config", "settings", "env", "app",
+    "module", "obj", "ctx", "req", "res",
+];
+
+/// True if a two-part name starts with a code word ("self.dev"), so it is code and not a website.
+fn code_name(name: &str) -> bool {
+    // the first part and how many parts there are
+    let first = name.split('.').next().unwrap_or("");
+    // only "word.ending" can be code like this; "a.b.dev" has a website's shape
+    name.matches('.').count() == 1 && CODE_WORDS.contains(&first)
+}
+
 /// "name.ending/" is a folder, not a website, for these file endings.
 const FILE_ENDINGS: [&str; 14] = [
     "js", "ts", "jsx", "tsx", "json", "html", "htm", "css", "txt", "yml", "yaml", "toml", "xml",
@@ -123,6 +145,13 @@ impl Links {
             if plain.contains('\\') {
                 plain = byte_escapes(&plain);
             }
+            // "https%3A%2F%2Fevil.example" inside an allowed link: %-codes read the way a redirect page reads them
+            // (twice, for "%253A")
+            for _ in 0..2 {
+                if let Some(decoded) = crate::decode::percent(&plain) {
+                    plain = decoded;
+                }
+            }
             // browsers drop these inside an address, and the soft hyphen in a website name
             plain.retain(|c| !matches!(c, '\t' | '\r' | '\n' | '\u{ad}'));
             if plain != raw
@@ -140,6 +169,10 @@ impl Links {
             if i == cs.len() || cs[i].is_whitespace() {
                 let coded = cs[start..i].iter().enumerate().any(|(k, &c)| {
                     c == '&'
+                        // a %-code: "%" and two hex digits
+                        || (c == '%'
+                            && cs.get(start + k + 1).is_some_and(char::is_ascii_hexdigit)
+                            && cs.get(start + k + 2).is_some_and(char::is_ascii_hexdigit))
                         || (c == '\\'
                             && cs.get(start + k + 1).is_some_and(|n| {
                                 matches!(n, 'u' | 'U' | 'x' | 'X') || n.is_digit(8)
@@ -199,7 +232,14 @@ impl Links {
                 i += 1;
                 continue;
             };
-            let carried = start < inside_until && start > 0 && matches!(cs[start - 1], '=' | '/');
+            // a bare name in an allowed link's own path ("mysite.com/docs/node.js") belongs to that link. A full
+            // link, or anything after "=" ("?to=https://evil.example"), is where the site may send the visitor
+            // next, so it is checked like any other link
+            let carried = start < inside_until
+                && start > 0
+                && cs[start - 1] == '/'
+                && host.kind == HostKind::Bare
+                && !host.sure;
             let (verdict, host_end) = self.judge(cs, start, host);
             if verdict == Verdict::NotALink || carried {
                 i += 1;
@@ -354,7 +394,8 @@ impl Links {
                 HostKind::Bare => {
                     web && (name.starts_with("www.")
                         || PLAIN_ENDINGS.contains(&ending)
-                        || (opened && !FILE_ENDINGS.contains(&ending)))
+                        || (opened && !FILE_ENDINGS.contains(&ending))
+                        || (SITE_ENDINGS.contains(&ending) && !code_name(name)))
                 }
             };
             if !link {

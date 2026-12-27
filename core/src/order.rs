@@ -17,6 +17,32 @@ pub struct After {
     pub policy: Policy,
 }
 
+/// Kinds of tools that bring in outside text: the words that name what they read.
+/// A rule that names one reader of a kind counts every tool of that kind, so a reader the rule doesn't name
+/// ("fetch_page" when the rule says "read_web") still switches it on. This only makes rules stricter.
+const READER_KINDS: [&[&str]; 2] = [
+    // the web
+    &["web", "http", "https", "url", "page", "site", "website", "webpage", "browser", "internet", "html"],
+    // mail and messages from outside
+    &["inbox", "email", "emails", "mail", "mails", "gmail", "outlook"],
+];
+
+/// Words that mean a tool reads or brings in text (not sends it).
+const READ_WORDS: [&str; 16] = [
+    "read", "get", "fetch", "load", "open", "view", "browse", "scrape", "crawl", "download", "search",
+    "list", "check", "pull", "curl", "wget",
+];
+
+/// True if a tool name reads something of this kind ("fetch_page", "browser_open", "get_emails").
+fn reads_kind(name: &str, kind: &[&str]) -> bool {
+    // the name's words, split at "_", "-", "." and "*" ("browser_*" is the word "browser")
+    let words: Vec<&str> = name.split(['_', '-', '.', '*']).filter(|w| !w.is_empty()).collect();
+    // a word saying what it reads, and a word saying it reads (a browser always reads)
+    let about = words.iter().any(|w| kind.contains(w));
+    let reads = words.iter().any(|w| READ_WORDS.contains(w) || *w == "browser");
+    about && reads
+}
+
 /// True if a tool name fits the name in a rule. "readweb" also fits "read_web": a near miss here
 /// would switch the rule off without anyone noticing, and a match only ever makes things stricter.
 fn fits(name: &str, rule: &str) -> bool {
@@ -29,7 +55,11 @@ fn fits(name: &str, rule: &str) -> bool {
 impl After {
     /// True if running this tool switches the rule on.
     pub(crate) fn starts_with(&self, name: &str) -> bool {
+        // a tool named in the rule, or one of the same kind: "after read_web" also means after fetch_page
         self.sources.iter().any(|s| fits(name, s))
+            || READER_KINDS
+                .iter()
+                .any(|kind| self.sources.iter().any(|s| reads_kind(s, kind)) && reads_kind(name, kind))
     }
 
     /// True if the rule is about this call. Without arguments, a rule with a "where" is skipped,

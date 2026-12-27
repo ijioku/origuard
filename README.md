@@ -103,7 +103,9 @@ and tool results in the MCP guard. Other links are hidden as `[hidden link]`, or
 
 **Order rules** (`after`) are for text from outside. A web page or email can carry hidden orders, and no filter spots them all,
 so once a reading tool has run, the tools you name get stricter for the rest of the chat, whatever the page said:
-- name every tool that brings in outside text, with commas or a pattern (`after read_web, browser_*`): a tool you leave out doesn't count;
+- name every tool that brings in outside text, with commas or a pattern (`after read_web, browser_*`). Tools of the same kind count
+  too: once a rule names one web reader (`read_web`), any tool that reads the web (`fetch_page`, `http_get`) switches it on, and
+  the same goes for mail readers (`read_inbox` also covers `get_emails`). A tool of another kind you leave out still doesn't count;
 - a `where` goes last: `never_do: send_email after read_web where to not matches "*@mycompany.com" = block`;
 - the policy is `ask` or `block` (none written means `block`), and it can only make things stricter;
 - a call that was blocked or denied read nothing, so it doesn't count; one that failed halfway does. The gatekeeper and the

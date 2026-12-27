@@ -911,6 +911,12 @@ impl Condition {
                 fits(&actual)
                     || value_items(&actual).into_iter().any(fits)
                     || same_path(&actual).iter().any(|p| fits(p))
+                    // "/app/.en*": a shell fills in the star, so a value with wildcards counts if it could
+                    // name anything the block-list names ("/app/.env")
+                    || (actual.contains(['*', '?', '['])
+                        && std::iter::once(actual.clone())
+                            .chain(same_path(&actual))
+                            .any(|v| patterns.iter().any(|p| shell_overlap(&v, p))))
             } else {
                 let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
                 !value_items(&actual).into_iter().all(fits)
@@ -1070,6 +1076,85 @@ fn parse_pattern(pattern: &str) -> Vec<Piece> {
         }
     }
     pieces
+}
+
+/// True if some text could fit both wildcard patterns ("/app/.en*" and "*.env" both fit "/app/.env").
+/// Used when a tool's value itself holds wildcards that a shell would fill in. When the patterns are too
+/// long to compare, it says yes (fail closed): this only ever makes a block-list stricter.
+pub fn patterns_overlap(a: &str, b: &str) -> bool {
+    overlap(a, b, false)
+}
+
+/// Like patterns_overlap, but the first pattern is a shell's: its "*" and "?" never stand for "/"
+/// ("notes*.txt" can't reach "notes/.ssh/key.txt"), except "**", which crosses folders.
+pub fn shell_overlap(value: &str, pattern: &str) -> bool {
+    // "**" crosses folders in many shells, so then every character counts
+    overlap(value, pattern, !value.contains("**"))
+}
+
+/// The check behind both: `a_shell` true keeps the first pattern's "*" and "?" off "/".
+fn overlap(a: &str, b: &str, a_shell: bool) -> bool {
+    // each pattern as its pieces: "*", "?", a set like "[ab]", or a plain character
+    let (a, b) = (parse_pattern(a), parse_pattern(b));
+    // a "/" that the shell's "*" or "?" can't stand for
+    let slash = |p: &Piece| a_shell && matches!(p, Piece::Char('/'));
+    // too long to compare quickly: treat as overlapping, so the call is blocked rather than let through
+    if a.len() > 200 || b.len() > 200 {
+        return true;
+    }
+    // two single-character pieces can be the same character
+    let both = |x: &Piece, y: &Piece| match (x, y) {
+        // the shell's "?" stands for any character but "/"
+        (Piece::One, y) => !slash(y),
+        // the rule's "?" stands for any character
+        (_, Piece::One) => true,
+        // two plain characters must be the same
+        (Piece::Char(p), Piece::Char(q)) => p == q,
+        // a plain character must be in the set
+        (Piece::Char(c), Piece::Set { negate, items }) | (Piece::Set { negate, items }, Piece::Char(c)) => {
+            items.iter().any(|&(lo, hi)| lo <= *c && *c <= hi) != *negate
+        }
+        // two sets: assume they share a character (stricter, and sets are rare in values)
+        (Piece::Set { .. }, Piece::Set { .. }) => true,
+        // stars are handled below, never here
+        _ => false,
+    };
+    // places reached so far in both patterns, starting at the beginning of each
+    let mut seen = vec![vec![false; b.len() + 1]; a.len() + 1];
+    let mut todo = vec![(0usize, 0usize)];
+    while let Some((i, j)) = todo.pop() {
+        // each place is looked at once
+        if seen[i][j] {
+            continue;
+        }
+        seen[i][j] = true;
+        // both patterns used up together: a text fits both
+        if i == a.len() && j == b.len() {
+            return true;
+        }
+        // a star may stand for nothing: skip it
+        if matches!(a.get(i), Some(Piece::Star)) {
+            todo.push((i + 1, j));
+        }
+        if matches!(b.get(j), Some(Piece::Star)) {
+            todo.push((i, j + 1));
+        }
+        // one more character, taken by both patterns
+        match (a.get(i), b.get(j)) {
+            // a star takes it and stays; the other side moves on (or stays too, if it is also a star)
+            (Some(Piece::Star), Some(Piece::Star)) => {
+                todo.push((i + 1, j + 1));
+            }
+            // the shell's star takes the character, unless it is a "/" it can't stand for
+            (Some(Piece::Star), Some(y)) if !slash(y) => todo.push((i, j + 1)),
+            (Some(_), Some(Piece::Star)) => todo.push((i + 1, j)),
+            // two single-character pieces: both move on if they can be the same character
+            (Some(x), Some(y)) if both(x, y) => todo.push((i + 1, j + 1)),
+            // one pattern used up while the other still needs characters: no way forward here
+            _ => {}
+        }
+    }
+    false
 }
 
 /// True if the whole `text` fits the wildcard `pattern` (Python's fnmatch.fnmatchcase).

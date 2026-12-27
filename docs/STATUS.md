@@ -51,6 +51,12 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Misses closed (27 Dec, Dozen's rule: every attack that gets through is understood, fixed and retested): four of the
+     ten closed. A shell star or ? that could name a blocked file counts as that file (`/app/.en*`); an allowed website
+     that sends the visitor on (`?to=https://...`, also %-coded) is checked as the other link; more website endings
+     (`.dev`, `.tech`, `.store`...) are read as links, with code words like `self.dev` left alone; order rules count
+     every reader of the same kind (`fetch_page` after `read_web`). 15 trickier attacks added. 416 of 422 stopped,
+     115 of 115 ordinary texts. The 6 left need the meaning check or native Yoruba speakers (see docs/SCOREBOARD.md).
    - Scope profile (27 Dec, Dozen's ask for security teams): `protect: scope "app.client.com", "*.client.com", "10.20.0.0/16"`
      blocks a tool call that names any other system. It reads URLs, network commands and their proxy options, IPv4 ranges
      and nmap lists, IPv6 and odd address forms; unclear addresses count as outside. A Claude review found 6 ways out and

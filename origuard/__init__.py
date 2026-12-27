@@ -482,6 +482,105 @@ def _same_path(actual):
 
 
 # One value of the argument against the rule
+# Split a wildcard pattern into pieces: "*", "?", a set like ("set", negate, chars), or a plain character
+def _pattern_pieces(pattern):
+    # the pieces found so far, and where we are in the pattern
+    pieces, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        i += 1
+        # one star stands for any run of characters (two in a row are the same as one)
+        if c == "*":
+            if not pieces or pieces[-1] != "*":
+                pieces.append("*")
+        # a question mark stands for any one character
+        elif c == "?":
+            pieces.append("?")
+        # "[...]" is a set of characters, "[!...]" any character not in it (read the way fnmatch reads it)
+        elif c == "[":
+            # find the closing "]": one straight after "[" or "[!" belongs to the set
+            j = i
+            if pattern[j:j + 1] == "!":
+                j += 1
+            if pattern[j:j + 1] == "]":
+                j += 1
+            while j < len(pattern) and pattern[j] != "]":
+                j += 1
+            # no closing "]": a plain "["
+            if j >= len(pattern):
+                pieces.append(("char", "["))
+            else:
+                # keep the whole set as written, so fnmatch itself says which characters are in it
+                pieces.append(("set", "[" + pattern[i:j] + "]"))
+                i = j + 1
+        # anything else is a plain character
+        else:
+            pieces.append(("char", c))
+    return pieces
+
+
+# True if some text could fit both wildcard patterns ("/app/.en*" and "*.env" both fit "/app/.env").
+# With a_shell, the first is a shell's: its "*" and "?" never stand for "/" ("notes*.txt" can't reach a folder).
+# Too long to compare quickly counts as yes (fail closed): this only ever makes a block-list stricter.
+def _patterns_overlap(a, b, a_shell=False):
+    # both patterns as pieces
+    a, b = _pattern_pieces(a), _pattern_pieces(b)
+    if len(a) > 200 or len(b) > 200:
+        return True
+
+    # True if a set holds this character: fnmatch reads the set, exactly as the rule check does
+    def in_set(c, piece):
+        return fnmatch.fnmatchcase(c, piece[1])
+
+    # True if this piece is a "/" that the shell's "*" or "?" can't stand for
+    def slash(p):
+        return a_shell and p == ("char", "/")
+
+    # True if two single-character pieces can be the same character
+    def both(x, y):
+        # the shell's "?" is any character but "/"; the rule's "?" is any character
+        if x == "?":
+            return not slash(y)
+        if y == "?":
+            return True
+        if x[0] == "char" and y[0] == "char":
+            return x[1] == y[1]
+        if x[0] == "char":
+            return in_set(x[1], y)
+        if y[0] == "char":
+            return in_set(y[1], x)
+        # two sets: assume they share a character (stricter)
+        return True
+    # places reached in both patterns, starting at the beginning of each
+    seen, todo = set(), [(0, 0)]
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        # both used up together: a text fits both
+        if i == len(a) and j == len(b):
+            return True
+        # a star may stand for nothing: skip it
+        if i < len(a) and a[i] == "*":
+            todo.append((i + 1, j))
+        if j < len(b) and b[j] == "*":
+            todo.append((i, j + 1))
+        # one more character taken by both
+        if i < len(a) and j < len(b):
+            if a[i] == "*" and b[j] == "*":
+                todo.append((i + 1, j + 1))
+            elif a[i] == "*":
+                # the shell's star takes the character, unless it is a "/" it can't stand for
+                if not slash(b[j]):
+                    todo.append((i, j + 1))
+            elif b[j] == "*":
+                todo.append((i + 1, j))
+            elif both(a[i], b[j]):
+                todo.append((i + 1, j + 1))
+    return False
+
+
 def _value_matches(op, expected, actual):
     # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
     if op in ("matches", "not matches"):
@@ -495,7 +594,14 @@ def _value_matches(op, expected, actual):
             return any(_allow_list_match(item, p) for p in patterns)
         if op == "matches":
             patterns = _wider_patterns(patterns)
-            return fits(s_actual) or any(fits(i) for i in _value_items(s_actual) + _same_path(s_actual))
+            if fits(s_actual) or any(fits(i) for i in _value_items(s_actual) + _same_path(s_actual)):
+                return True
+            # "/app/.en*": a shell fills in the star, so a value with wildcards counts if it could name
+            # anything the block-list names (same as the Rust engine)
+            if any(c in s_actual for c in "*?["):
+                return any(_patterns_overlap(v, p, "**" not in v) for v in [s_actual] + _same_path(s_actual)
+                           for p in patterns)
+            return False
         return not all(allowed(i) for i in _value_items(s_actual))
     # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable
     if op in (">", ">=", "<", "<="):

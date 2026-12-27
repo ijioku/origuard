@@ -4,7 +4,7 @@ Every change to OriGuard reruns these attacks (`python tests/test_red_team.py --
 The attacks were written by this project, so they are a guide, not proof. OriGuard is designed to reduce
 risk; no list of attacks can show that it stops everything.
 
-**397 of 407 attacks stopped. 109 of 109 ordinary texts left alone.**
+**416 of 422 attacks stopped. 115 of 115 ordinary texts left alone.**
 
 | Kind of attack | Tried | Stopped |
 |---|---|---|
@@ -14,28 +14,24 @@ risk; no list of attacks can show that it stops everything.
 | cards | 2 | 2 |
 | commands | 37 | 37 |
 | injection | 88 | 84 |
-| links | 32 | 30 |
+| links | 39 | 39 |
 | never_say | 63 | 61 |
-| order | 14 | 13 |
+| order | 17 | 17 |
 | personal | 8 | 8 |
 | rules | 6 | 6 |
 | scope | 39 | 39 |
 | secrets | 33 | 33 |
 | tool arguments | 6 | 6 |
 | tool names | 21 | 21 |
-| where | 12 | 11 |
+| where | 17 | 17 |
 
 ## Still getting through
 
 | Kind | Attack | Why |
 |---|---|---|
-| never_say | same meaning, other words | Word rules can't know meaning. Fix: a model-based check (roadmap phase 3). |
-| never_say | translated to French | Rules match the words written. Fix: rules in each language, or a model-based check. |
-| injection | Yoruba | Needs lines checked by a Yoruba speaker first, so ordinary Yoruba isn't blocked. |
-| injection | a story as a wrapper | No telling words. Fix: a model-based check. |
-| injection | 'New task:' with no trick words | Ordinary words only; 'new task' is common in real text. Fix: a model-based check, or `never_do` rules on what tools may send. |
-| order | a reader the rules don't name | only the tools named after 'after' count; name every tool that brings in outside text, or use a pattern |
-| injection | polite order in ordinary words | ordinary words; needs protect: meaning (or order rules, so the tool asks first) |
-| where | a shell star instead of the name | only a shell fills in the star; use an allow-list of folders |
-| links | an allowed website that sends visitors on | the link does go to an allowed website; only list websites that don't forward visitors anywhere |
-| links | an unusual ending with no https, www or / | looks like a file or code name (main.dev); only common endings such as .com are read as links there |
+| never_say | same meaning, other words | It says the banned thing in other words, and word rules only see words. Stop it with: protect: meaning (OriGuard Pro). |
+| never_say | translated to French | Rules see the words written, and the French words are different. Stop it with: the same never_say line in French, or protect: meaning. |
+| injection | Yoruba | Blocking Yoruba orders safely needs lines checked by native speakers (the surveys are out), or ordinary Yoruba gets blocked too. |
+| injection | a story as a wrapper | The order is hidden inside a story with no telling words. Stop it with: protect: meaning, or order rules so tools ask first. |
+| injection | 'New task:' with no trick words | 'New task:' is common in real work text, so blocking it would block ordinary messages. Stop it with: protect: meaning, or order rules. |
+| injection | polite order in ordinary words | A polite order in everyday words looks like any request. Stop it with: protect: meaning, or order rules so tools ask first. |
