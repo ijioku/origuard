@@ -51,12 +51,26 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
-   - Red team: `python tests/test_red_team.py --report`. 214 attacks, 207 stopped (round 6 on Dec 22 added 14 tries
+   - Red team: `python tests/test_red_team.py --report`. 309 attacks, 295 stopped, 66 of 66 ordinary texts left alone.
+     A Claude review of rounds 8 and 9 on Dec 27 found 4 more ways past the new decoders (one bad byte cancelled a
+     decode; junk codes used up the decode limit; a trick in a "type" label or in an error next to a result) and 8
+     false alarms ("cancels your orders", French "il ignore", German "nicht alle Regeln", heading lists read as a key,
+     "the pwd is /home"); all are fixed and tested in both engines. The plain-Python markup check no longer slows down
+     on a page full of "<".
+     Rounds 8 and 9 on Dec 22 added 60 tries: disguised file paths, fancy letters, more hidden-text codes, prompt tricks
+     in more languages, control characters. They also closed holes in the guards themselves: the MCP guard now checks
+     answers dressed up as requests, tricks cut into pieces, fields called "data", field names and server notes; the
+     gatekeeper refuses requests from web pages (an "Origin" header) and odd or double lengths. A Claude review of the
+     link lock on Dec 27 found 10 more ways round it: curly quotes or backticks inside a name, a tab or line break inside
+     a tool's address, a tool call when links are only hidden, `//` after a comma or backtick, `\x2e` and octal escapes,
+     full-width dots; all 10 now stopped. Still let through on purpose: a link after a `/` inside an allowed link's own
+     address. (Round 7 on Dec 22 added 21 tries
+     against the link lock and moved one old gap to it; 20 of those 22 stopped. Round 6 on Dec 22 added 14 tries
      against order rules, 13 stopped; the other is a reading tool the rules don't name. Round 5 on Dec 22 added 6 approval
      tricks, all stopped: an approval function that answers "no", 1 or a fake-true object no longer counts as yes;
      only a real True does. Round 4 on Dec 22 added 28 tricks a person
      can't see: smuggled emoji bytes, terminal codes, hidden HTML; 26 stopped. The other 2 are a polite order and a plain
-     link carrying data. Round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
+     link carrying data, which the link lock now stops. Round 3 on Dec 20 added 25 new tricks, all stopped after fixes: hidden Unicode tag letters,
      NATO spelling, Morse code, %-encoded keys, full-width @). The 4 older gaps need a model that
      understands meaning (phase 3). Add attacks for every new feature to that file.
    - Basic MCP guard stays free (owner, 15 Dec); only its extras (approvals, dashboards, audit) are paid.
@@ -68,8 +82,8 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
    - Slack or phone approvals
    - rule packs
    - other-language keywords, checked by native speakers
-   - Next from the open-source study (origuard-pro `docs/NEXT-STEPS.md`, section 11): the link lock (`protect: links`),
-     then the scoreboard.
+   - Next from the open-source study (origuard-pro `docs/NEXT-STEPS.md`, section 11): the public scoreboard.
+     The link lock (`protect: links except "mysite.com"`, `core/src/links.rs`) was built on Dec 22.
 3. **Phase 3:**
    - model-based checks (injection, unsafe content with the always-blocked hard list, topics)
    - tamper-proof audit log

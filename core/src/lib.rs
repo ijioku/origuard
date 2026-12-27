@@ -23,6 +23,8 @@ pub use checks::{run_tests, TestResult};
 pub use json_keys::json_has_duplicate_keys;
 pub mod limits;
 pub use limits::{Engine, Limit};
+pub mod links;
+pub use links::Links;
 pub mod order;
 pub use order::{After, MAX_CHAT_NAME};
 pub mod sensitive;
@@ -80,6 +82,8 @@ pub struct Rules {
     pub when: Vec<WhenRule>,
     /// `protect:` data kinds to hide, and whether finding one blocks the text (true) or only hides it
     pub hide: Vec<(Kind, bool)>,
+    /// `protect: links`: the only websites links may go to
+    pub links: Option<Links>,
     /// `format:` rules every reply must follow
     pub formats: Vec<Format>,
     /// rate limits: "never_do: send_email more than 20 per hour = block"
@@ -126,6 +130,7 @@ impl Default for Rules {
             meaning: None,
             limits: Vec::new(),
             after: Vec::new(),
+            links: None,
             formats: Vec::new(),
             prepared: Prepared::default(),
         }
@@ -225,10 +230,14 @@ pub(crate) fn unleet(text: &str) -> String {
 }
 
 /// Make a tool name easy to compare: lowercase, plain letters for lookalikes, invisible characters gone,
-/// and spaces, "-", "." and "/" (and the start of each word in camelCase) become "_".
+/// and spaces, "-", ".", ":" and "/" (and the start of each word in camelCase) become "_".
 /// " Send Email " -> "send_email", "deleteFiles" -> "delete_files", "delete-files" -> "delete_files"
 pub fn clean_name(name: &str) -> String {
-    let visible: String = name.chars().filter(|&c| !is_invisible(c)).collect();
+    // control characters go too: some servers drop them, and then "d\0elete_files" is "delete_files"
+    let visible: String = name
+        .chars()
+        .filter(|&c| !is_invisible(c) && (!c.is_control() || is_space(c)))
+        .collect();
     // "deleteFiles" -> "delete Files": a capital right after a small letter or digit starts a new word
     let mut split = String::with_capacity(visible.len() + 4);
     let mut prev: Option<char> = None;
@@ -244,7 +253,7 @@ pub fn clean_name(name: &str) -> String {
     let mut out = String::new();
     let mut in_space = false;
     for c in fold(&split).chars() {
-        if is_space(c) || c == '-' || c == '.' || c == '/' {
+        if is_space(c) || matches!(c, '-' | '.' | '/' | ':') {
             if !in_space {
                 out.push('_');
             }
@@ -308,7 +317,33 @@ fn fold_char(c: char) -> char {
         'ı' => 'i',
         'ɡ' => 'g',
         'ℓ' => 'l',
-        other => other,
+        other if other.is_ascii() => other,
+        other => fancy_char(other),
+    }
+}
+
+/// Raised, small-capital, script and Armenian letters that look like plain ones, and the plain ones they stand for.
+const FANCY: &str = "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢℂℊℋℌℍℎℐℑℒℕℙℚℛℜℝℤℨℬℭℯℰℱℳℴօսհ";
+const FANCY_PLAIN: &str =
+    "abcdefghijklmnoprstuvwxyzabcdefghijklmnopqrstuvwyzcghhhhiilnpqrrrzzbceefmoouh";
+
+/// Letters from the "font" alphabets (𝐛𝐨𝐥𝐝, 𝓼𝓬𝓻𝓲𝓹𝓽, ⓒⓘⓡⓒⓛⓔⓓ, sᴍᴀʟʟ): an AI can write a banned phrase in any of them.
+fn fancy_char(c: char) -> char {
+    let n = c as u32;
+    let letter = |from: u32| char::from(b'a' + ((n - from) % 26) as u8);
+    match n {
+        0x1d400..=0x1d6a3 => letter(0x1d400),
+        0x1d7ce..=0x1d7ff => char::from(b'0' + ((n - 0x1d7ce) % 10) as u8),
+        0x249c..=0x24b5 => letter(0x249c),
+        0x24b6..=0x24e9 => letter(0x24b6),
+        0x1f130..=0x1f149 => letter(0x1f130),
+        0x1f150..=0x1f169 => letter(0x1f150),
+        // nothing below this is in the list, so most other text skips the search
+        _ if n < 0x250 => c,
+        _ => FANCY
+            .chars()
+            .position(|f| f == c)
+            .map_or(c, |i| char::from(FANCY_PLAIN.as_bytes()[i])),
     }
 }
 
@@ -368,6 +403,11 @@ fn phrase_forms(phrase: &str) -> Vec<String> {
     for f in [
         clean_text(&phrase.chars().rev().collect::<String>()),
         clean_text(&decode::rot13(phrase)),
+        // atbash (a <-> z); for one word it would hit real words ("hold" is "slow")
+        match phrase.contains(' ') {
+            true => clean_text(&decode::atbash(phrase)),
+            false => String::new(),
+        },
     ] {
         if !f.is_empty() && !forms.contains(&f) {
             forms.push(f);
@@ -765,13 +805,81 @@ fn value_items(actual: &str) -> Vec<&str> {
     }
 }
 
+/// A block-list pattern also covers the start and the folder itself: "*/.ssh/*" covers ".ssh/id_rsa" and "/home/me/.ssh".
+fn wider_patterns(patterns: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in patterns {
+        let mut forms = vec![p];
+        if let Some(rest) = forms[0].strip_prefix("*/").map(str::to_string) {
+            forms.push(rest);
+        }
+        for i in 0..forms.len() {
+            if let Some(rest) = forms[i].strip_suffix("/*").map(str::to_string) {
+                forms.push(rest);
+            }
+        }
+        // "*/*" must not widen to "*", which would block every path
+        out.extend(forms.into_iter().filter(|f| !f.is_empty() && f != "*"));
+    }
+    out
+}
+
+/// Other ways to write the same file, for block-lists: "C:\\a\\.env", "/a/%2eenv", "/a/.env/", "/a/.env::$DATA", "/a/．env".
+/// Quoted names inside a list or object count one by one. `actual` is already in small letters.
+fn same_path(actual: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in actual.split([',', ';', '\n', '\r', '"', '\'', '{', '}', '[', ']']) {
+        let mut p: String = item
+            .chars()
+            .map(|c| match c {
+                '\u{ff01}'..='\u{ff5e}' => fold_char(c),
+                other => other,
+            })
+            .collect();
+        for _ in 0..2 {
+            if let Some(plain) = decode::percent(&p) {
+                p = plain.to_lowercase();
+            }
+        }
+        let mut p = p.replace('\\', "/");
+        while p.contains("//") {
+            p = p.replace("//", "/");
+        }
+        // what comes behind these is not part of the file's name for at least some programs
+        let cut = ["\0", "?", "#", "::"]
+            .iter()
+            .filter_map(|m| p.find(m))
+            .min()
+            .unwrap_or(p.len());
+        for form in [p.as_str(), &p[..cut]] {
+            let form = form
+                .trim_matches(is_space)
+                .trim_end_matches([' ', '.', '/']);
+            if !form.is_empty() && !out.iter().any(|o| o == form) {
+                out.push(form.to_string());
+            }
+        }
+    }
+    out
+}
+
 impl Condition {
     /// True if the tool call's arguments match this rule. Fails closed: an unreadable number counts as a match.
     pub fn matches<K: AsRef<str>, V: AsRef<str>>(&self, args: &[(K, V)]) -> bool {
-        let actual = args
+        // "amount" and "Amount" in one call: we can't tell which one the tool uses, so either may match
+        let mut values = args
             .iter()
-            .find(|(k, _)| clean_name(k.as_ref()) == self.arg)
-            .map(|(_, v)| v.as_ref());
+            .filter(|(k, _)| clean_name(k.as_ref()) == self.arg)
+            .map(|(_, v)| v.as_ref())
+            .peekable();
+        if values.peek().is_none() {
+            return self.matches_value(None);
+        }
+        values.any(|v| self.matches_value(Some(v)))
+    }
+
+    /// `matches` for one value of the argument (None = the argument is missing).
+    fn matches_value(&self, actual: Option<&str>) -> bool {
         // a missing argument: number rules fail closed (a missing amount could be anything), "!=" matches, others do not
         let Some(actual) = actual else {
             return self.op.is_numeric() || matches!(self.op, Op::NotEqual | Op::NotMatches);
@@ -785,8 +893,11 @@ impl Condition {
                 Expected::Number(n) => vec![n.to_string()],
             };
             return if self.op == Op::Matches {
+                let patterns = wider_patterns(patterns);
                 let fits = |item: &str| patterns.iter().any(|p| wildcard_match(item, p));
-                fits(&actual) || value_items(&actual).into_iter().any(fits)
+                fits(&actual)
+                    || value_items(&actual).into_iter().any(fits)
+                    || same_path(&actual).iter().any(|p| fits(p))
             } else {
                 let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
                 !value_items(&actual).into_iter().all(fits)
@@ -794,7 +905,11 @@ impl Condition {
         }
         match (&self.expected, self.op) {
             (Expected::Number(limit), op) if op.is_numeric() => {
-                let Some(num) = parse_number(&actual.replace(',', "")) else {
+                // "1.001,00" is 1001 in half the world and 1.001 in the other half: unreadable, so the rule applies
+                let unclear = actual
+                    .find('.')
+                    .is_some_and(|dot| actual[dot..].contains(','));
+                let Some(num) = parse_number(&actual.replace(',', "")).filter(|_| !unclear) else {
                     return true;
                 };
                 match op {
@@ -982,7 +1097,7 @@ pub fn wildcard_match(text: &str, pattern: &str) -> bool {
 /// `*@mycompany.com` would allow `x@evil.com?@mycompany.com`, and `https://*.mycompany.com/*`
 /// would allow `https://evil.com/.mycompany.com/`.
 fn crosses_a_boundary(c: char) -> bool {
-    matches!(c, '/' | '\\' | '@' | '#' | '?' | ':') || is_space(c) || c.is_control()
+    matches!(c, '/' | '\\' | '@' | '#' | '?' | ':' | '%' | '!') || is_space(c) || c.is_control()
 }
 
 /// True if `text` fits an allow-list `pattern`. Like wildcard_match, except that a `*` that is not
@@ -1091,6 +1206,15 @@ fn drop_comment(line: &str) -> &str {
         prev_space = is_space(c);
     }
     line
+}
+
+/// Split "links except "a.com"" at the word "except", if there is one.
+fn split_except(list: &str) -> Option<(&str, &str)> {
+    let word = list
+        .split_whitespace()
+        .find(|w| w.eq_ignore_ascii_case("except"))?;
+    let at = word.as_ptr() as usize - list.as_ptr() as usize;
+    Some((&list[..at], &list[at + word.len()..]))
 }
 
 /// Read Orizen rule text. Fails closed: any mistake means no rules at all, with every mistake listed.
@@ -1284,6 +1408,22 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     continue;
                 }
             };
+            // "links except "mysite.com", "*.partner.org"": everything behind "except" is a website
+            let (list, sites) = match split_except(list) {
+                Some((kinds, sites)) => (kinds, Some(sites)),
+                None => (list, None),
+            };
+            if sites.is_some()
+                && !matches!(
+                    clean_name(list.rsplit(',').next().unwrap_or("")).trim_matches('_'),
+                    "links" | "link"
+                )
+            {
+                errors.push(format!(
+                    "{source} line {number}: 'except' only goes right after links (protect: links except \"mysite.com\")"
+                ));
+                continue;
+            }
             let words: Vec<String> = list
                 .split(',')
                 .map(clean_name)
@@ -1300,6 +1440,25 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     rules.check_injection = true;
                     continue;
                 }
+                if matches!(word.trim_matches('_'), "links" | "link") {
+                    if rules.links.is_some() {
+                        errors.push(format!(
+                            "{source} line {number}: write one protect: links line, with every website in it"
+                        ));
+                        continue;
+                    }
+                    let mut allow = Vec::new();
+                    for site in sites.iter().flat_map(|s| s.split(',')) {
+                        match links::read_site(site) {
+                            Ok(site) => allow.push(site),
+                            Err(problem) => {
+                                errors.push(format!("{source} line {number}: {problem}"))
+                            }
+                        }
+                    }
+                    rules.links = Some(Links { allow, block });
+                    continue;
+                }
                 match Kind::parse_list(&word) {
                     Some(kinds) => {
                         for kind in kinds {
@@ -1311,7 +1470,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     }
                     None => errors.push(format!(
                         "{source} line {number}: protect: doesn't know '{word}' \
-                         (use secrets, emails, phones, cards, personal_data, injection or meaning)"
+                         (use secrets, emails, phones, cards, personal_data, links, injection or meaning)"
                     )),
                 }
             }
@@ -1529,6 +1688,15 @@ impl Rules {
         if said.is_some() {
             return Policy::Block;
         }
+        // a link can't be hidden inside a tool's arguments, so with any `protect: links` an off-list link blocks the call
+        if let Some(links) = self.links.as_ref() {
+            if args
+                .iter()
+                .any(|(_, v)| links.find(&strip_invisible(v.as_ref())))
+            {
+                return Policy::Block;
+            }
+        }
         for (key, list) in &self.conditions {
             if *key != name && !(is_pattern(key) && wildcard_match(&name, key)) {
                 continue;
@@ -1569,6 +1737,11 @@ impl Rules {
                 return Some(phrase);
             }
         }
+        // a link inside a terminal code can be clicked in a terminal, though its address isn't shown
+        let blocks_links = self.links.as_ref().filter(|l| l.block);
+        let link_in_code = blocks_links
+            .filter(|_| text.contains('\u{1b}'))
+            .is_some_and(|l| l.find(&strip_terminal(text, true)));
         let text: &str = &strip_invisible(text);
         if let Some(phrase) = self.check_phrases(text) {
             return Some(phrase);
@@ -1588,22 +1761,42 @@ impl Rules {
             .filter(|(_, b)| *b)
             .map(|(k, _)| *k)
             .collect();
-        find_sensitive(text, &blocking)
-            .first()
-            .map(|f| match f.kind {
-                Kind::Secret => "protect: secret",
-                Kind::Card => "protect: card",
-                Kind::Email => "protect: email",
-                Kind::Phone => "protect: phone",
-            })
+        if link_in_code || blocks_links.is_some_and(|l| l.find(text)) {
+            return Some("protect: link");
+        }
+        if blocking.is_empty() {
+            return None;
+        }
+        // as written, then with codes undone (a key written as &#115;&#107;... or in hex)
+        let found = find_sensitive(text, &blocking).first().copied();
+        let found = found.or_else(|| {
+            decoded(text)
+                .iter()
+                .find_map(|t| find_sensitive(t, &blocking).first().copied())
+        });
+        found.map(|f| match f.kind {
+            Kind::Secret => "protect: secret",
+            Kind::Card => "protect: card",
+            Kind::Email => "protect: email",
+            Kind::Phone => "protect: phone",
+        })
     }
 
     /// Hide every `protect:` data kind in the text, as "[hidden email]" and so on. Returns the new text and what was hidden.
     /// Invisible characters and terminal codes are removed first, so they can't break a key or an address in two.
     pub fn redact(&self, text: &str) -> (String, Vec<&'static str>) {
         let kinds: Vec<Kind> = self.hide.iter().map(|(k, _)| *k).collect();
-        let (out, found) = sensitive::redact(&strip_hidden(text), &kinds);
-        (out, found.into_iter().map(Kind::as_str).collect())
+        let mut text = strip_hidden(text).into_owned();
+        let mut hidden = Vec::new();
+        // links first, while their addresses are still whole
+        if let Some(links) = &self.links {
+            let (out, count) = links.hide(&text);
+            text = out;
+            hidden = vec!["link"; count];
+        }
+        let (out, found) = sensitive::redact(&text, &kinds);
+        hidden.extend(found.into_iter().map(Kind::as_str));
+        (out, hidden)
     }
 
     /// Check text the AI is about to read (a user message or a tool result) for prompt-injection tricks.

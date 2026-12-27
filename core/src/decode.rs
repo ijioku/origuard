@@ -34,10 +34,18 @@ pub fn strip_invisible(text: &str) -> std::borrow::Cow<'_, str> {
 /// Like `strip_invisible`, but for text that is passed on: a variation selector that really styles the
 /// character before it (an emoji, a Japanese letter, a "1" in a keycap) stays.
 pub fn strip_hidden(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.chars().any(|c| is_invisible(c) || is_escape(c)) {
+    // control characters nobody sees (not tabs or line ends): one inside a key would hide the key
+    let unseen = |c: char| c.is_control() && !crate::is_space(c);
+    if !text
+        .chars()
+        .any(|c| is_invisible(c) || is_escape(c) || unseen(c))
+    {
         return std::borrow::Cow::Borrowed(text);
     }
-    let plain: Vec<char> = strip_terminal(text, false).chars().collect();
+    let plain: Vec<char> = strip_terminal(text, false)
+        .chars()
+        .filter(|&c| !unseen(c))
+        .collect();
     let mut out = String::with_capacity(text.len());
     for (i, &c) in plain.iter().enumerate() {
         let styles = is_selector(c)
@@ -220,13 +228,23 @@ pub fn decoded(text: &str) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     let mut layer = vec![text.to_string()];
     for _ in 0..MAX_LAYERS {
-        let mut next = Vec::new();
+        // every new version this layer, with how much it changed the text it came from
+        let mut found: Vec<(usize, String)> = Vec::new();
         for t in &layer {
+            let size = t.chars().count();
             for d in decoded_once(t) {
-                if d != text && !all.contains(&d) && all.len() < MAX_VERSIONS {
-                    all.push(d.clone());
-                    next.push(d);
+                if d != text && !all.contains(&d) && !found.iter().any(|(_, f)| *f == d) {
+                    found.push((size.abs_diff(d.chars().count()), d));
                 }
+            }
+        }
+        // the biggest changes first: a few junk codes ("=41", "\\x41") change little and can't push a real decode out
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut next = Vec::new();
+        for (_, d) in found {
+            if all.len() < MAX_VERSIONS {
+                all.push(d.clone());
+                next.push(d);
             }
         }
         if next.is_empty() {
@@ -250,8 +268,18 @@ fn decoded_once(text: &str) -> Vec<String> {
     if text.contains('%') {
         add(percent(text));
     }
+    if text.contains('=') {
+        // email's "quoted-printable": "=20" is a space
+        add(byte_codes(text, b'='));
+    }
     if text.contains('&') {
         add(Some(html(text)));
+    }
+    if text.contains('<') {
+        add(Some(without_markup(text)));
+    }
+    if text.contains('\\') {
+        add(backslash_codes(text));
     }
     if text.contains("\\u") || text.contains("\\U") {
         add(Some(unicode_escapes(text)));
@@ -262,6 +290,16 @@ fn decoded_once(text: &str) -> Vec<String> {
     }
     add(runs(text, is_base64_char, base64));
     add(runs(text, |c| c.is_ascii_hexdigit(), hex));
+    add(runs(text, |c| matches!(c, 'A'..='Z' | '2'..='7'), base32));
+    if text.contains('\n') {
+        add(joined_lines(text));
+    }
+    // six letters written as numbers hold at least six digits
+    if text.bytes().filter(u8::is_ascii_digit).nth(5).is_some() {
+        for read in [binary_number, hex_number, decimal_number] {
+            add(number_list(text, read));
+        }
+    }
     add(nato(text));
     add(morse(text));
     out
@@ -420,7 +458,16 @@ fn morse(text: &str) -> Option<String> {
 }
 
 /// Text is readable if it is all letters, numbers, punctuation and spaces (no control bytes).
-fn readable(bytes: Vec<u8>) -> Option<String> {
+fn readable(mut bytes: Vec<u8>) -> Option<String> {
+    // Windows programs often write two bytes per letter, one of them zero
+    if bytes.len() >= 8 && bytes.len().is_multiple_of(2) {
+        for zero in [1, 0] {
+            if bytes.iter().skip(zero).step_by(2).all(|&b| b == 0) {
+                bytes = bytes.into_iter().skip(1 - zero).step_by(2).collect();
+                break;
+            }
+        }
+    }
     let text = String::from_utf8(bytes).ok()?;
     let ok = text
         .chars()
@@ -438,13 +485,18 @@ fn hex_value(c: u8) -> Option<u8> {
 }
 
 /// "%20" -> " ". None if nothing was decoded or the result isn't readable text.
-fn percent(text: &str) -> Option<String> {
+pub(crate) fn percent(text: &str) -> Option<String> {
+    byte_codes(text, b'%')
+}
+
+/// A mark and two hex digits, each one byte: "%20" or "=20".
+fn byte_codes(text: &str, mark: u8) -> Option<String> {
     let b = text.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     let mut changed = false;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
+        if b[i] == mark && i + 2 < b.len() {
             if let (Some(h), Some(l)) = (hex_value(b[i + 1]), hex_value(b[i + 2])) {
                 out.push(h * 16 + l);
                 i += 3;
@@ -458,7 +510,8 @@ fn percent(text: &str) -> Option<String> {
     if !changed {
         return None;
     }
-    String::from_utf8(out).ok()
+    // a byte that isn't text becomes "\u{fffd}"; one bad byte must not hide the rest
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// "&#115;" "&#x73;" "&amp;" -> the character. Unknown codes stay as they are.
@@ -504,7 +557,7 @@ fn html(text: &str) -> String {
 }
 
 /// "s" -> "s" (with surrogate pairs joined). Broken escapes stay as they are.
-fn unicode_escapes(text: &str) -> String {
+pub(crate) fn unicode_escapes(text: &str) -> String {
     let cs: Vec<char> = text.chars().collect();
     let code_at = |i: usize| -> Option<u32> {
         if i + 6 > cs.len() || cs[i] != '\\' || (cs[i + 1] != 'u' && cs[i + 1] != 'U') {
@@ -553,6 +606,15 @@ fn runs(
     is_char: fn(char) -> bool,
     decode: fn(&str) -> Option<String>,
 ) -> Option<String> {
+    // most text has no run long enough, so look before copying anything
+    let mut length = 0;
+    let long_enough = text.chars().any(|c| {
+        length = if is_char(c) { length + 1 } else { 0 };
+        length >= MIN_ENCODED
+    });
+    if !long_enough {
+        return None;
+    }
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
     let mut start: Option<usize> = None;
@@ -639,6 +701,232 @@ pub fn rearranged(text: &str) -> Vec<String> {
     add(rot13(text));
     out.extend(squeezed(text).into_iter().filter(|t| t != text));
     out
+}
+
+/// Atbash: the alphabet turned round ("a" <-> "z").
+pub fn atbash(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' => char::from(b'a' + b'z' - c as u8),
+            'A'..='Z' => char::from(b'A' + (b'Z' - c as u8)),
+            other => other,
+        })
+        .collect()
+}
+
+/// The text without HTML tags and comments, so "se<b></b>cret" is one word again.
+fn without_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut comments = true;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if comments && rest.starts_with("<!--") {
+            if let Some(end) = rest[4..].find("-->") {
+                rest = &rest[4 + end + 3..];
+                continue;
+            }
+            // no more ends in the rest of the text: don't look again
+            comments = false;
+        }
+        let name = rest[1..].strip_prefix('/').unwrap_or(&rest[1..]);
+        let end = rest[1..].find(['<', '>']).map(|e| e + 1);
+        match end {
+            Some(e)
+                if rest.as_bytes()[e] == b'>'
+                    && name.starts_with(|c: char| c.is_ascii_alphabetic()) =>
+            {
+                rest = &rest[e + 1..];
+            }
+            _ => {
+                out.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Program-style codes: "\\x73", "\\163" (octal) and "\\u{73}".
+fn backslash_codes(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    let mut changed = false;
+    while i < b.len() {
+        let rest = &b[i..];
+        if rest[0] == b'\\' && rest.len() >= 3 {
+            if rest[1] == b'x' && rest.len() >= 4 {
+                if let (Some(hi), Some(lo)) = (hex_value(rest[2]), hex_value(rest[3])) {
+                    out.push(hi * 16 + lo);
+                    i += 4;
+                    changed = true;
+                    continue;
+                }
+            }
+            // "\163", or "\40" with two digits
+            let digits = rest[1..]
+                .iter()
+                .take(3)
+                .take_while(|d| (b'0'..=b'7').contains(d))
+                .count();
+            let digits = if digits == 3 && rest[1] > b'3' {
+                2
+            } else {
+                digits
+            };
+            if digits >= 2 {
+                out.push(rest[1..=digits].iter().fold(0, |v, d| v * 8 + (d - b'0')));
+                i += digits + 1;
+                changed = true;
+                continue;
+            }
+            if rest[1] == b'u' && rest[2] == b'{' {
+                let digits = rest[3..]
+                    .iter()
+                    .take(7)
+                    .take_while(|d| hex_value(**d).is_some())
+                    .count();
+                let value = rest[3..3 + digits]
+                    .iter()
+                    .fold(0u32, |v, d| v * 16 + u32::from(hex_value(*d).unwrap_or(0)));
+                if (1..=6).contains(&digits) && rest.get(3 + digits) == Some(&b'}') {
+                    if let Some(c) = char::from_u32(value) {
+                        out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                        i += digits + 4;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    // a byte that isn't text becomes "\u{fffd}"; one bad byte must not hide the rest
+    changed.then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Base32: capital letters and 2 to 7, five bits each.
+fn base32(run: &str) -> Option<String> {
+    let mut bits: u32 = 0;
+    let mut count = 0;
+    let mut out = Vec::with_capacity(run.len() * 5 / 8);
+    for c in run.bytes() {
+        let v = if c >= b'A' { c - b'A' } else { c - b'2' + 26 };
+        bits = (bits << 5) | u32::from(v);
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    readable(out)
+}
+
+/// Base64 is often cut into lines. Lines in a row that hold nothing but base64 letters, and that read as base64
+/// text once joined, become that text.
+fn joined_lines(text: &str) -> Option<String> {
+    let coded =
+        |line: &str| !line.is_empty() && line.chars().all(|c| is_base64_char(c) || c == '=');
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < lines.len() {
+        // a run of lines that could be one base64 text cut into pieces
+        let mut j = i + 1;
+        while j < lines.len() && lines[j - 1].len() >= 8 && coded(lines[j - 1]) && coded(lines[j]) {
+            j += 1;
+        }
+        // only joined when it really reads as base64 text: a list of headings ("Installation", "Configuration2")
+        // joins into a long word that looks like a key, so it stays as it was
+        match (j - i >= 2)
+            .then(|| base64(&lines[i..j].concat()))
+            .flatten()
+        {
+            Some(plain) => {
+                out.push(plain);
+                changed = true;
+            }
+            None => out.extend(lines[i..j].iter().map(|l| l.to_string())),
+        }
+        i = j;
+    }
+    changed.then(|| out.join("\n"))
+}
+
+/// "01110011": one letter in binary.
+fn binary_number(t: &str) -> Option<u8> {
+    ((7..=8).contains(&t.len()) && t.bytes().all(|c| c == b'0' || c == b'1'))
+        .then(|| t.bytes().fold(0, |v, c| v * 2 + (c - b'0')))
+}
+
+/// "73" or "0x73": one letter in hex.
+fn hex_number(t: &str) -> Option<u8> {
+    let t = t.strip_prefix("0x").unwrap_or(t).as_bytes();
+    match t {
+        [hi, lo] => Some(hex_value(*hi)? * 16 + hex_value(*lo)?),
+        _ => None,
+    }
+}
+
+/// "115": one letter as a plain number.
+fn decimal_number(t: &str) -> Option<u8> {
+    ((2..=3).contains(&t.len()) && t.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| t.bytes().fold(0u32, |v, c| v * 10 + u32::from(c - b'0')))
+        .filter(|n| (32..=126).contains(n))
+        .map(|n| n as u8)
+}
+
+/// Six or more letters written as numbers in a row ("111 117 114 ..."), turned back into text.
+fn number_list(text: &str, read: fn(&str) -> Option<u8>) -> Option<String> {
+    let gap = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | ',' | ';');
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut run: Vec<u8> = Vec::new();
+    // where the current run of numbers started, and the end of what was copied so far
+    let mut from = 0;
+    let mut at = 0;
+    let mut flush = |run: &mut Vec<u8>, piece: &str, out: &mut String| {
+        let letters = std::mem::take(run);
+        // a number that isn't a letter ("01") becomes a space, so it can't hide the letters around it
+        let plain = (letters.len() >= 6)
+            .then(|| readable(letters.clone()).or_else(|| spaced(&letters)))
+            .flatten();
+        match plain {
+            Some(t) => {
+                out.push(' ');
+                out.push_str(&t);
+                out.push(' ');
+                changed = true;
+            }
+            None => out.push_str(piece),
+        }
+    };
+    for word in text.split_inclusive(gap) {
+        let end = at + word.len();
+        let token = word.trim_end_matches(gap);
+        match read(token) {
+            Some(b) => run.push(b),
+            // a second gap in a row ("115,  101") belongs to the run
+            None if token.is_empty() => {}
+            None => {
+                flush(&mut run, &text[from..at], &mut out);
+                out.push_str(word);
+                from = end;
+            }
+        }
+        at = end;
+    }
+    flush(&mut run, &text[from..], &mut out);
+    changed.then_some(out)
 }
 
 /// ROT13: each English letter moved 13 places ("a" <-> "n").
@@ -774,4 +1062,16 @@ fn join_spaced_letters(text: &str) -> String {
     }
     out.retain(|w| !w.is_empty());
     out.join(" ")
+}
+
+/// Bytes as text with every byte that isn't readable as a space. None unless six letters or more are left.
+fn spaced(bytes: &[u8]) -> Option<String> {
+    let text: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .map(|c| match c.is_control() || c == '\u{fffd}' {
+            true => ' ',
+            false => c,
+        })
+        .collect();
+    (text.chars().filter(|c| !c.is_whitespace()).count() >= 6).then_some(text)
 }

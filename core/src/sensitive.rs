@@ -51,7 +51,8 @@ pub fn find_sensitive(text: &str, kinds: &[Kind]) -> Vec<Finding> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let byte_at = |i: usize| chars.get(i).map_or(text.len(), |(b, _)| *b);
     let mut spans: Vec<(usize, usize, Kind)> = Vec::new();
-    let cs: Vec<char> = chars.iter().map(|(_, c)| *c).collect();
+    // look-alike digits, letters, spaces and dashes read as plain ones, one for one, so positions stay right
+    let cs: Vec<char> = chars.iter().map(|(_, c)| plain_char(*c)).collect();
     if kinds.contains(&Kind::Secret) {
         secrets(&cs, &mut spans);
         percent_secrets(&cs, &mut spans);
@@ -102,12 +103,28 @@ pub fn redact(text: &str, kinds: &[Kind]) -> (String, Vec<Kind>) {
 // Secrets: API keys and tokens with known shapes, private keys, "password = ..." and long random strings
 // ---------------------------------------------------------------------------
 
+/// A digit, letter, space or dash from another keyboard as the plain one: "４", "٤", a hard space, "–".
+fn plain_char(c: char) -> char {
+    let n = c as u32;
+    let digit = |from: u32| char::from(b'0' + (n - from) as u8);
+    match c {
+        // "＠" stays: the email check reads it itself
+        '\u{ff01}'..='\u{ff5e}' if c != '\u{ff20}' => char::from_u32(n - 0xfee0).unwrap_or(c),
+        '\u{660}'..='\u{669}' => digit(0x660),
+        '\u{6f0}'..='\u{6f9}' => digit(0x6f0),
+        '\u{966}'..='\u{96f}' => digit(0x966),
+        '\u{a0}' | '\u{2002}'..='\u{200a}' | '\u{202f}' | '\u{3000}' => ' ',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        _ => c,
+    }
+}
+
 fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_-+/=.".contains(c)
 }
 
 /// Known key formats: (prefix, shortest whole length). Case matters.
-const KEY_PREFIXES: [(&str, usize); 22] = [
+const KEY_PREFIXES: [(&str, usize); 25] = [
     ("AKIA", 20), // AWS access key id
     ("ASIA", 20), // AWS temporary key id
     ("ghp_", 40), // GitHub
@@ -130,10 +147,16 @@ const KEY_PREFIXES: [(&str, usize); 22] = [
     ("AIza", 39),    // Google
     ("npm_", 40),    // npm
     ("hf_", 34),     // Hugging Face
+    ("ya29.", 30),   // Google sign-in token
+    ("SG.", 40),     // SendGrid
+    ("dop_v1_", 40), // DigitalOcean
 ];
 
 /// Words that, followed by ":" or "=", introduce a secret value.
-const SECRET_WORDS: [&str; 11] = [
+const SECRET_WORDS: [&str; 14] = [
+    "passcode",
+    "passphrase",
+    "accountkey",
     "password",
     "passwd",
     "pwd",
@@ -228,6 +251,13 @@ fn looks_like_key(token: &str) -> bool {
         return true;
     }
     // a long random-looking string: 32+ characters with capitals, small letters and digits, and high entropy
+    // a secret web address: whoever has it can post to the chat
+    if len >= 60
+        && (token.contains("hooks.slack.com/services/")
+            || token.contains("discord.com/api/webhooks/"))
+    {
+        return true;
+    }
     len >= 32
         && !token.contains('.')
         && token.chars().any(|c| c.is_ascii_uppercase())
@@ -272,6 +302,30 @@ fn assigned_secrets(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
             }
             while j < cs.len() && cs[j] == ' ' {
                 j += 1;
+            }
+            // "the password is hunter22": only with a digit in it, so "the password is required" is fine
+            let is = j > i + w.len() && lower[j..].starts_with(&['i', 's', ' ']);
+            if is {
+                let start = j + 3;
+                let mut end = start;
+                while end < cs.len() && !cs[end].is_whitespace() && !"\"',;".contains(cs[end]) {
+                    end += 1;
+                }
+                while end > start && cs[end - 1] == '.' {
+                    end -= 1;
+                }
+                // not "the pwd is /home/user1" (a folder) or "the password is 2-factor protected" (a word)
+                let value = &cs[start..end];
+                let path_or_word = value.iter().any(|c| "/\\-".contains(*c));
+                if word != "pwd"
+                    && !path_or_word
+                    && end - start >= 6
+                    && value.iter().any(char::is_ascii_digit)
+                {
+                    spans.push((start, end, Kind::Secret));
+                }
+                i = end.max(i + 1);
+                continue;
             }
             if j >= cs.len() || (cs[j] != ':' && cs[j] != '=') {
                 i += 1;
@@ -357,6 +411,18 @@ fn cards(cs: &[char], spans: &mut Vec<(usize, usize, Kind)>) {
             } else if (cs[i] == ' ' || cs[i] == '-')
                 && cs.get(i + 1).is_some_and(|c| c.is_ascii_digit())
             {
+                i += 1;
+            } else if matches!(cs[i], '.' | '/' | '_' | '\n')
+                && digits.len() % 4 == 0
+                && digits.len() < 16
+                && cs[i + 1..]
+                    .iter()
+                    .take(4)
+                    .filter(|c| c.is_ascii_digit())
+                    .count()
+                    == 4
+            {
+                // other separators only between groups of four, so dates and version numbers aren't cards
                 i += 1;
             } else {
                 break;

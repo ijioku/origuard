@@ -160,21 +160,27 @@ impl ToolBook {
 /// fields. Names of inputs count as well: the AI reads those too.
 fn trick_in(rules: &Rules, item: &Value) -> Option<&'static str> {
     let mut texts = Vec::new();
-    collect_texts(item, &mut texts);
+    collect_texts(item, true, &mut texts);
+    let mut values = Vec::new();
+    collect_texts(item, false, &mut values);
     texts
         .iter()
         .find_map(|text| rules.check_tool_text(text))
         .or_else(|| rules.check_tool_text(&texts.join(" ")))
+        // once more without the names in between, which push the pieces of a trick apart
+        .or_else(|| rules.check_tool_text(&values.join(" ")))
 }
 
-/// Every text in a JSON value, field names included.
-fn collect_texts<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+/// Every text in a JSON value, with or without the names of the fields.
+fn collect_texts<'a>(value: &'a Value, names: bool, out: &mut Vec<&'a str>) {
     match value {
         Value::String(s) => out.push(s),
-        Value::Array(items) => items.iter().for_each(|v| collect_texts(v, out)),
+        Value::Array(items) => items.iter().for_each(|v| collect_texts(v, names, out)),
         Value::Object(map) => map.iter().for_each(|(k, v)| {
-            out.push(k);
-            collect_texts(v, out);
+            if names {
+                out.push(k);
+            }
+            collect_texts(v, names, out);
         }),
         _ => {}
     }
