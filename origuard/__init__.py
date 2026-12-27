@@ -1396,10 +1396,13 @@ class Guard:
         # clean the tool name for matching and logging
         name = clean_name(tool)
         # find out what the rules say (evaluating any argument-level where conditions too)
-        policy = self.policy_for(tool, kwargs)
+        # turn each value into text once: the decision, the log line and the message all read this same text
+        checked = {str(k): str(v) for k, v in kwargs.items()}
+        # the Rust engine reads values as text anyway; the plain-Python fallback keeps numbers for "where" rules
+        policy = self.policy_for(tool, checked if self._engine is not None else kwargs)
         # blocked tools never run, whatever anyone says
         if policy == "block":
-            return self._refuse(name, "blocked", kwargs)
+            return self._refuse(name, "blocked", checked, tool)
         # "ask" tools need a clear yes from a human
         if policy == "ask":
             # any error inside the ask step counts as no
@@ -1418,12 +1421,12 @@ class Guard:
                 approved = False
             # a no (or anything that is not yes) stops the tool
             if not approved:
-                return self._refuse(name, "denied", kwargs)
+                return self._refuse(name, "denied", checked, tool)
             # remember that a human approved it
-            self._log(name, "approved", kwargs)
+            self._log(name, "approved", checked)
         # allowed tools run straight away
         else:
-            self._log(name, "allowed", kwargs)
+            self._log(name, "allowed", checked)
         # count the use for rate limits and order rules, then (only now) the real tool runs
         self._record(tool)
         return func(**kwargs)
@@ -1431,9 +1434,12 @@ class Guard:
     # The same lock for async code: waits for an async on_ask and an async tool
     async def acall(self, tool, func, **kwargs):
         name = clean_name(tool)
-        policy = self.policy_for(tool, kwargs)
+        # turn each value into text once: the decision, the log line and the message all read this same text
+        checked = {str(k): str(v) for k, v in kwargs.items()}
+        # the Rust engine reads values as text anyway; the plain-Python fallback keeps numbers for "where" rules
+        policy = self.policy_for(tool, checked if self._engine is not None else kwargs)
         if policy == "block":
-            return self._refuse(name, "blocked", kwargs)
+            return self._refuse(name, "blocked", checked, tool)
         if policy == "ask":
             # any error inside the ask step counts as no
             try:
@@ -1445,10 +1451,10 @@ class Guard:
             except Exception:
                 approved = False
             if not approved:
-                return self._refuse(name, "denied", kwargs)
-            self._log(name, "approved", kwargs)
+                return self._refuse(name, "denied", checked, tool)
+            self._log(name, "approved", checked)
         else:
-            self._log(name, "allowed", kwargs)
+            self._log(name, "allowed", checked)
         self._record(tool)
         result = func(**kwargs)
         # await the tool's result if the tool is async
@@ -1468,16 +1474,20 @@ class Guard:
 
     # True if the call's arguments name a system outside the protect: scope list (False with no scope)
     def _outside_scope(self, kwargs):
+        # the plain-Python fallback refuses protect: lines, so it never has a scope
         if self._engine is None:
             return False
         # values are passed as text, the same way policy_for passes them
         return self._engine.outside_scope([(str(k), str(v)) for k, v in kwargs.items()])
 
     # Log a refusal and build the message the AI sees instead of the tool's result
-    def _refuse(self, name, outcome, kwargs):
+    def _refuse(self, name, outcome, kwargs, tool=None):
         self._log(name, outcome, kwargs)
-        # a scope block says why, so the agent knows to stay on the listed systems instead of trying again
-        if outcome == "blocked" and self._outside_scope(kwargs):
+        # the arguments as text, for the scope question below
+        args = [(str(k), str(v)) for k, v in kwargs.items()]
+        # only when the scope alone blocked it does the agent hear "outside the testing scope"
+        # (a never_do block keeps its own message, so the agent doesn't just retry on a listed system)
+        if outcome == "blocked" and self._engine is not None and self._engine.scope_is_reason(str(tool or name), args):
             return f"[BLOCKED] '{name}' names a system outside the testing scope. Not run."
         if outcome == "blocked":
             return f"[BLOCKED] '{name}' is forbidden by the rules. Not run."

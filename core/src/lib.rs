@@ -1853,6 +1853,32 @@ impl Rules {
         tool: &str,
         args: &[(K, V)],
     ) -> Policy {
+        // every rule counts, the scope too
+        self.call_policy(tool, args, true)
+    }
+
+    /// True if `protect: scope` is the reason a call is blocked: it names an outside system, and the other
+    /// rules alone would let it through. Used only to tell the agent why, never to decide.
+    pub fn scope_is_reason<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: &[(K, V)],
+    ) -> bool {
+        // no scope, or nothing outside it: the scope is not the reason
+        let Some(scope) = self.scope.as_ref() else {
+            return false;
+        };
+        // outside, and the rules without the scope would not block it on their own
+        scope.outside_call(args) && self.call_policy(tool, args, false) != Policy::Block
+    }
+
+    /// The policy for a call; `use_scope` false skips only the `protect: scope` check (for scope_is_reason).
+    fn call_policy<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: &[(K, V)],
+        use_scope: bool,
+    ) -> Policy {
         let name = clean_name(tool);
         let mut policy = self.policy_for(tool);
         // a banned phrase (or a `protect: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
@@ -1870,7 +1896,7 @@ impl Rules {
             return Policy::Block;
         }
         // `protect: scope`: a call that names a system outside the scope is blocked, whatever tool it is
-        if let Some(scope) = self.scope.as_ref() {
+        if let Some(scope) = self.scope.as_ref().filter(|_| use_scope) {
             if scope.outside_call(args) {
                 return Policy::Block;
             }
