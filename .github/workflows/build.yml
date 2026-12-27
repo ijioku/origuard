@@ -8,13 +8,26 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to the same pull request stops the older run, so old Mac jobs don't hog the Mac queue
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}   # one queue per pull request (or branch)
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}     # only cancel on pull requests, never on main
+
 jobs:
   # Rust engine, Python and JavaScript tests on every system
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Free GitHub machines only. Several Mac pools (Apple chip and Intel) so every kind of Mac is tested
+        os:
+          - ubuntu-latest      # Linux, newest
+          - ubuntu-24.04-arm   # Linux on an ARM chip
+          - macos-latest       # Mac, newest, Apple chip
+          - macos-15           # Mac 15, Apple chip
+          - macos-15-intel     # Mac 15, Intel chip
+          - windows-latest     # Windows Server 2025
+          - windows-2022       # Windows Server 2022
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -37,7 +50,7 @@ jobs:
         run: cargo build --release -p origuard-gatekeeper
       - uses: actions/upload-artifact@v4
         with:
-          name: gatekeeper-${{ runner.os }}
+          name: gatekeeper-${{ matrix.os }}   # one file set per machine type, so names never clash
           path: |
             target/release/origuard-gatekeeper
             target/release/origuard-gatekeeper.exe

@@ -1,22 +1,20 @@
 # Licensing for OriGuard™ and Orizen™
 
-OriGuard™ and Orizen™ are **source-available**: the code is public, under the [Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2)](LICENSE).
+OriGuard™ and Orizen™ are **source-available**: the code is public, under the [PolyForm Perimeter License 1.0.0](LICENSE).
 
 ## Free use (the core)
 
-Under FSL-1.1-ALv2 you may use, change and share the core for free for any purpose except a Competing Use. That includes:
+Under PolyForm Perimeter 1.0.0 you may use, change and share the core for free for any purpose except a Competing Use. That includes:
 
 - personal projects, learning and research
 - a company's own internal use, including in production
 - building things for a client who uses OriGuard™ under these terms
 
-A **Competing Use** means offering OriGuard™ to others in a commercial product or service that replaces it or has substantially similar functionality, for example selling a hosted AI-guardrail service built on it. That needs a commercial licence.
-
-Each version also becomes available under the Apache License 2.0 two years after its release.
+A **Competing Use** means providing to others any product that competes with OriGuard™, meaning one marketed as a substitute for its functionality or value, even if free, for example selling a hosted AI-guardrail service built on it. That needs a commercial licence.
 
 ## Paid features
 
-Paid features (such as model-based checks, approvals by phone or chat, the tamper-proof audit log, dashboards and industry rule packs) are not part of the FSL core. They are licensed separately under the OriGuard™ Commercial Licence and switch on with a signed licence key. The core works fully without a key, and that includes the MCP guard's blocking, protection and injection checks.
+Paid features (such as model-based checks, approvals by phone or chat, the tamper-proof audit log, dashboards and industry rule packs) are not part of the free core. They are licensed separately under the OriGuard™ Commercial Licence and switch on with a signed licence key. The core works fully without a key, and that includes the MCP guard's blocking, protection and injection checks.
 
 ## Always-blocked content (planned)
 

@@ -1,0 +1,17 @@
+# Backup Mac tests on CircleCI. Unused until Dozen signs up (see docs/CI-SETUP.md); it does nothing on GitHub.
+version: 2.1                          # CircleCI's config format
+
+jobs:                                 # the jobs this file defines
+  mac-test:                           # one job: the Mac tests
+    macos:                            # run it on a Mac
+      xcode: "16.2.0"                 # the Mac machine image (it comes with Python and Node)
+    resource_class: m4pro.medium      # the smallest Mac size on the free plan
+    steps:                            # the steps, in order
+      - checkout                      # copy the OriGuard code onto the machine
+      - run:                          # run a command
+          name: OriGuard tests        # name on the results page
+          command: bash scripts/ci_test.sh   # the shared test script
+
+workflows:                            # when to run the jobs
+  test:                               # one workflow
+    jobs: [mac-test]                  # it runs the Mac job on every push

@@ -2,7 +2,7 @@
   "name": "origuard",
   "version": "0.10.0",
   "description": "OriGuard™ enforces Orizen™ (.zen) safety rules on AI agent tool calls, banned phrases, and guaranteed reminders.",
-  "license": "FSL-1.1-ALv2",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "main": "index.js",
   "types": "index.d.ts",
