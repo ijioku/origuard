@@ -585,8 +585,47 @@ def report():
     print(f"{clean} of {len(FALSE_ALARMS)} ordinary texts left alone.")
 
 
+# The scoreboard: how many attacks of each kind are stopped, as a Markdown page anyone can read
+def scoreboard():
+    areas = {}                                                    # area -> [tried, stopped]
+    gaps = []                                                     # attacks that still get through, with why
+    for area, what, check, gap in CASES:
+        ok = bool(check())                                        # run the attack
+        tally = areas.setdefault(area, [0, 0])                    # this area's counts
+        tally[0] += 1                                             # one more tried
+        tally[1] += ok                                            # one more stopped, if it was
+        if not ok:
+            gaps.append((area, what, gap or "NEW HOLE: not listed as a known gap"))
+    clean = sum(bool(check()) for _, _, check in FALSE_ALARMS)    # ordinary texts left alone
+    tried = sum(t for t, _ in areas.values())                     # every attack
+    stopped = sum(s for _, s in areas.values())                   # every attack stopped
+    lines = ["# OriGuard attack scoreboard", "",
+             "Every change to OriGuard reruns these attacks (`python tests/test_red_team.py --scoreboard`).",
+             "The attacks were written by this project, so they are a guide, not proof. OriGuard is designed to reduce",
+             "risk; no list of attacks can show that it stops everything.", "",
+             f"**{stopped} of {tried} attacks stopped. {clean} of {len(FALSE_ALARMS)} ordinary texts left alone.**", "",
+             "| Kind of attack | Tried | Stopped |", "|---|---|---|"]
+    lines += [f"| {area} | {t} | {s} |" for area, (t, s) in sorted(areas.items())]
+    lines += ["", "## Still getting through", "", "| Kind | Attack | Why |", "|---|---|---|"]
+    lines += [f"| {area} | {what} | {why} |" for area, what, why in gaps]
+    return "\n".join(lines) + "\n"
+
+
 if __name__ == "__main__":
     if "--report" in sys.argv:
         report()
+    elif "--scoreboard" in sys.argv:
+        page = scoreboard()                                       # the page as it is now
+        saved = Path(__file__).resolve().parent.parent / "docs" / "SCOREBOARD.md"
+        if "--check" in sys.argv:
+            # CI: the saved page must match, so the public numbers are never out of date
+            if not saved.exists() or saved.read_text(encoding="utf-8") != page:
+                sys.exit("docs/SCOREBOARD.md is out of date: run python tests/test_red_team.py --scoreboard --write")
+            print("docs/SCOREBOARD.md is up to date")
+        elif "--write" in sys.argv:
+            saved.write_text(page, encoding="utf-8")              # save the new numbers
+            print(f"wrote {saved}")
+        else:
+            print(page, end="")
     else:
         unittest.main()
