@@ -17,6 +17,7 @@ pub use decode::{
 };
 pub mod format;
 pub use format::Format;
+pub mod commands;
 pub mod injection;
 pub mod json_keys;
 pub use checks::{run_tests, TestResult};
@@ -28,6 +29,7 @@ pub use links::Links;
 pub mod order;
 pub use order::{After, MAX_CHAT_NAME};
 pub mod sensitive;
+pub use commands::find_dangerous_command;
 pub use injection::{find_injection, find_tool_trick};
 pub use sensitive::{find_sensitive, Finding, Kind};
 
@@ -92,6 +94,8 @@ pub struct Rules {
     pub after: Vec<After>,
     /// `protect: injection`: look for prompt-injection tricks in text the AI is about to read
     pub check_injection: bool,
+    /// `protect: commands`: block tool calls that would run a command that wrecks the computer
+    pub check_commands: bool,
     /// `protect: meaning`: also check by meaning (needs a meaning checker, a paid add-on).
     /// What a flagged tool call gets: Block, or Ask with `protect: meaning = ask`.
     pub meaning: Option<Policy>,
@@ -127,6 +131,7 @@ impl Default for Rules {
             when: Vec::new(),
             hide: Vec::new(),
             check_injection: false,
+            check_commands: false,
             meaning: None,
             limits: Vec::new(),
             after: Vec::new(),
@@ -1184,8 +1189,19 @@ fn parse_when(body: &str) -> Result<WhenRule, &'static str> {
 
 /// Every word a rules line may start with.
 const KEYWORDS: [&str; 13] = [
-    "never_do", "never_say", "do", "protect", "format", "when", "define", "instead", "memory", "test",
-    "default", "save", "search",
+    "never_do",
+    "never_say",
+    "do",
+    "protect",
+    "format",
+    "when",
+    "define",
+    "instead",
+    "memory",
+    "test",
+    "default",
+    "save",
+    "search",
 ];
 
 /// What's wrong with a line that isn't a rule, with the likely fix: "Never_do:" (capitals), "never do:" or
@@ -1483,6 +1499,11 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 ));
             }
             for word in words {
+                if word == "commands" || word == "command" {
+                    // a command can't be hidden inside a tool call, so a dangerous one always blocks it
+                    rules.check_commands = true;
+                    continue;
+                }
                 if word == "injection" || word == "injections" {
                     // tricks are always reported by check_input; redact or block makes no difference here
                     rules.check_injection = true;
@@ -1518,7 +1539,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     }
                     None => errors.push(format!(
                         "{source} line {number}: protect: doesn't know '{word}' \
-                         (use secrets, emails, phones, cards, personal_data, links, injection or meaning)"
+                         (use secrets, emails, phones, cards, personal_data, links, injection, commands or meaning)"
                     )),
                 }
             }
@@ -1738,6 +1759,25 @@ impl Rules {
         };
         if said.is_some() {
             return Policy::Block;
+        }
+        // `protect: commands`: a command that wrecks the computer blocks the call, in one value or split over several
+        if self.check_commands {
+            // the values to read: all of a shell tool's, or the ones named like a command ("command", "cmd",
+            // "args") in any other tool, so an email that only mentions "rm -rf /" can still be sent
+            let shell = commands::is_shell_tool(tool);
+            let values: Vec<&str> = args
+                .iter()
+                .filter(|(k, _)| shell || commands::is_command_key(k.as_ref()))
+                .map(|(_, v)| v.as_ref())
+                .collect();
+            // one value holds a dangerous command
+            let one = values.iter().any(|v| find_dangerous_command(v).is_some());
+            // or the values joined hold one ("rm" in one argument, "-rf /" in the next)
+            let joined = values.len() > 1 && find_dangerous_command(&values.join(" ")).is_some();
+            // either way the call is blocked
+            if one || joined {
+                return Policy::Block;
+            }
         }
         // a link can't be hidden inside a tool's arguments, so with any `protect: links` an off-list link blocks the call
         if let Some(links) = self.links.as_ref() {
