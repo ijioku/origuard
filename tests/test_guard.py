@@ -84,6 +84,11 @@ class ParserTests(unittest.TestCase):
             parse_rules("Never_do: send_money = block")
         self.assertIn("write it as never_do:", str(e.exception))
 
+    # a file that starts with a byte-order mark (Windows PowerShell 5.1, old Notepad) still loads its first rule
+    def test_byte_order_mark_is_not_a_mistake(self):
+        r = parse_rules("\ufeffnever_do: send_money = block\n\u200b\n")
+        self.assertEqual(r.tools["send_money"], "block")
+
     # notes, empty lines and the Orizen personality lines still load
     def test_notes_and_orizen_lines_still_load(self):
         parse_rules("# a note\n\n   \nnever_do: x = block   # why\ndefine: health = first\ndo: track food\n"

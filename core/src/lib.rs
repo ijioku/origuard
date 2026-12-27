@@ -1182,7 +1182,6 @@ fn parse_when(body: &str) -> Result<WhenRule, &'static str> {
     Ok(WhenRule { phrases, remind })
 }
 
-/// True if the line starts with one or more a-z/_ letters and then ":" (a keyword, maybe a typo).
 /// Every word a rules line may start with.
 const KEYWORDS: [&str; 13] = [
     "never_do", "never_say", "do", "protect", "format", "when", "define", "instead", "memory", "test",
@@ -1195,7 +1194,7 @@ fn not_a_rule(line: &str) -> String {
     // the first word as it would be if written right: small letters, "_" for spaces and dashes, no colon
     let head = line.split(':').next().unwrap_or(line);
     let fixed: String = head
-        .trim()
+        .trim_matches(is_space)
         .to_lowercase()
         .split(|c: char| c == ' ' || c == '-')
         .filter(|w| !w.is_empty())
@@ -1203,7 +1202,7 @@ fn not_a_rule(line: &str) -> String {
         .join("_");
     // the same, but only the first word, for a line with no colon at all ("never_do send_money = block")
     let first = line
-        .split(|c: char| c.is_whitespace() || c == ':' || c == '=')
+        .split(|c: char| is_space(c) || c == ':' || c == '=')
         .next()
         .unwrap_or("")
         .to_lowercase()
@@ -1214,6 +1213,10 @@ fn not_a_rule(line: &str) -> String {
     let shown: String = line.chars().take(60).collect();
     match guess {
         Some("default") => format!("'{shown}' isn't read: write it as default = allow, ask or block (small letters)"),
+        // these two take no colon: "save notes", "search the web"
+        Some(word @ ("save" | "search")) => {
+            format!("'{shown}' isn't read: write it as {word} ... (small letters, no ':')")
+        }
         Some(word) => format!(
             "'{shown}' isn't read: write it as {word}: (small letters, '_' between words, ':' straight after)"
         ),
@@ -1224,6 +1227,7 @@ fn not_a_rule(line: &str) -> String {
     }
 }
 
+/// True if the line starts with one or more a-z/_ letters and then ":" (a keyword, maybe a typo).
 fn looks_like_keyword(line: &str) -> Option<&str> {
     let end = line.find(|c: char| !(c.is_ascii_lowercase() || c == '_'))?;
     (end > 0 && line[end..].starts_with(':')).then(|| &line[..end])
@@ -1262,10 +1266,13 @@ fn split_except(list: &str) -> Option<(&str, &str)> {
 pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
     let mut rules = Rules::default();
     let mut errors = Vec::new();
+    // a file saved by Windows PowerShell or old Notepad can start with an invisible byte-order mark
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw) in split_lines(text).into_iter().enumerate() {
         let number = index + 1;
         let line = strip(raw);
-        if line.is_empty() || line.starts_with('#') {
+        // skip empty lines (also lines of invisible characters only) and # comments
+        if line.chars().all(is_invisible) || line.starts_with('#') {
             continue;
         }
         // drop a comment after the rule, e.g. "never_do: x = block   # why"

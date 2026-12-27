@@ -33,6 +33,7 @@ RULE_TEXTS = [
     "when: x = remind \"\"\nwhen: y = remind \"\"\"\nwhen: z = remind  \"a\" b\"  \nwhen: q=remind\"no space\"",
     # misspelt rules (27 Dec): both engines must refuse them with the same errors
     "Never_do: a = block\nnever do: b = block\nnever-do: c = block\nnever_do d = block\nnever_do : e = block\nDefault = allow\nhello",
+    "\ufeffnever_do: a = block\n\u200b\nnever_do\x1f: b = block\nSave my notes\nSearch the web",
 ]
 
 # Hand-written tricky texts
