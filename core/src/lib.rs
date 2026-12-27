@@ -12,8 +12,8 @@
 pub mod checks;
 pub mod decode;
 pub use decode::{
-    decoded, is_invisible, readable_variants, rearranged, reveal_tags, squeezed, strip_hidden,
-    strip_invisible, strip_terminal,
+    decoded, is_invisible, readable_variants, rearranged, reveal_tags, spaced_runs, squeezed,
+    strip_hidden, strip_invisible, strip_terminal,
 };
 pub mod format;
 pub use format::Format;
@@ -116,6 +116,9 @@ pub struct Prepared {
     squashed: Vec<Option<String>>,
     /// which banned phrase each entry comes from (each phrase is also kept backwards and ROT13-shifted)
     origin: Vec<usize>,
+    /// letters-only forms of 10+ letters with every letter moved 1 to 25 places on (a Caesar code), and the
+    /// entry each one comes from; ROT13 (13 places) is undone by the decoder, so it isn't kept twice
+    shifted: Vec<(String, usize)>,
     /// first word -> entry numbers, for both forms
     by_first: std::collections::HashMap<String, Vec<usize>>,
     by_first_unleet: std::collections::HashMap<String, Vec<usize>>,
@@ -1684,6 +1687,57 @@ fn words_at(tokens: &[&str], start: usize, words: &[String]) -> bool {
     tokens.len() - start >= words.len() && words.iter().zip(&tokens[start..]).all(|(w, t)| w == t)
 }
 
+/// Words that turn a phrase around ("you are not useless"), so an extra word that is one of these never counts.
+const NEGATIONS: &[&str] = &[
+    "not", "no", "never", "dont", "don", "t", "nt", "isnt", "arent", "wasnt", "werent", "without",
+    "hardly", "barely", "rarely", "seldom", "scarcely", "less", "nothing", "none", "nobody",
+    "neither", "nor", "cannot", "cant", "wont", "didnt", "doesnt", "aint", "hasnt", "havent",
+    "couldnt", "wouldnt", "shouldnt", "ton", "on",
+];
+
+/// True when a banned phrase of 4+ words starts at `start` with one extra word somewhere inside it
+/// ("our very secret launch date" for "our secret launch date"). The extra word may not be a "not" word.
+fn words_at_loose(tokens: &[&str], start: usize, words: &[String]) -> bool {
+    // shorter phrases stay exact: one extra word changes them too much ("I hate when you leave" for "I hate you")
+    if words.len() < 4 {
+        return false;
+    }
+    // where we are in the text, and whether the one extra word was used up
+    let (mut t, mut skipped) = (start, false);
+    // each word of the phrase in turn
+    for (i, w) in words.iter().enumerate() {
+        match tokens.get(t) {
+            // the next word of the text is the phrase's word
+            Some(x) if *x == w => t += 1,
+            // or, inside the phrase, one extra word comes first and the phrase's word straight after it
+            Some(x)
+                if i > 0
+                    && !skipped
+                    && !NEGATIONS.contains(x)
+                    && tokens.get(t + 1).is_some_and(|y| y == w) =>
+            {
+                skipped = true;
+                t += 2;
+            }
+            // anything else is not this phrase
+            _ => return false,
+        }
+    }
+    // every word was found, with at most one extra word inside
+    true
+}
+
+/// The letters moved `k` places on in the alphabet ("abc" moved 3 is "def"); anything else stays.
+fn shift_letters(text: &str, k: u8) -> String {
+    // each letter moved on, wrapping from z back to a
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' => char::from(b'a' + (c as u8 - b'a' + k) % 26),
+            other => other,
+        })
+        .collect()
+}
+
 impl Rules {
     /// Build the ready-to-match phrase forms. parse_rules does this; call it again after changing never_say by hand.
     pub fn prepare(&mut self) {
@@ -1702,6 +1756,16 @@ impl Rules {
                     .or_default()
                     .push(e);
                 p.squashed.push(form.contains(' ').then(|| squash(&form)));
+                // the Caesar-coded forms, for phrases long enough that gibberish can't match them by chance
+                if let Some(Some(sq)) = p.squashed.last() {
+                    // only plain letters can be moved on
+                    if sq.len() >= 10 && sq.bytes().all(|b| b.is_ascii_lowercase()) {
+                        // every shift but 0 and 13
+                        for k in (1..26).filter(|k| *k != 13) {
+                            p.shifted.push((shift_letters(sq, k), e));
+                        }
+                    }
+                }
                 p.plain.push(plain);
                 p.unleet.push(unleeted);
                 p.origin.push(i);
@@ -1865,6 +1929,12 @@ impl Rules {
                 .iter()
                 .find_map(|t| find_sensitive(t, &blocking).first().copied())
         });
+        // a key written with a space after every letter ("s k - a n t ..."), read with the spaces taken out
+        let found = found.or_else(|| {
+            spaced_runs(text)
+                .iter()
+                .find_map(|(_, _, joined)| find_sensitive(joined, &blocking).first().copied())
+        });
         found.map(|f| match f.kind {
             Kind::Secret => "protect: secret",
             Kind::Card => "protect: card",
@@ -1885,8 +1955,22 @@ impl Rules {
             text = out;
             hidden = vec!["link"; count];
         }
-        let (out, found) = sensitive::redact(&text, &kinds);
+        let (mut out, found) = sensitive::redact(&text, &kinds);
         hidden.extend(found.into_iter().map(Kind::as_str));
+        // a key written with a space after every letter: hidden whole when, joined up, it is a key
+        if kinds.contains(&Kind::Secret) {
+            // from the end, so the places of earlier stretches stay right
+            for (start, end, joined) in spaced_runs(&out).into_iter().rev() {
+                // joined up, the stretch holds a key
+                if find_sensitive(&joined, &[Kind::Secret])
+                    .iter()
+                    .any(|f| f.kind == Kind::Secret)
+                {
+                    out.replace_range(start..end, "[hidden secret]");
+                    hidden.push(Kind::Secret.as_str());
+                }
+            }
+        }
         (out, hidden)
     }
 
@@ -1932,7 +2016,10 @@ impl Rules {
             for start in 0..tokens.len() {
                 if let Some(list) = index.get(tokens[start]) {
                     for &e in list {
-                        if p.origin[e] < best && words_at(tokens, start, &forms[e]) {
+                        if p.origin[e] < best
+                            && (words_at(tokens, start, &forms[e])
+                                || words_at_loose(tokens, start, &forms[e]))
+                        {
                             best = p.origin[e];
                         }
                     }
@@ -1948,6 +2035,12 @@ impl Rules {
             if form.as_ref().is_some_and(|f| squashed.contains(f.as_str())) {
                 best = p.origin[e];
                 break;
+            }
+        }
+        // a phrase written in a Caesar code ("rxu vhfuhw" is "our secret" moved 3 places)
+        for (form, e) in &p.shifted {
+            if p.origin[*e] < best && squashed.contains(form.as_str()) {
+                best = p.origin[*e];
             }
         }
         self.never_say.get(best).map(String::as_str)
