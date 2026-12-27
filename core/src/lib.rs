@@ -1474,6 +1474,14 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     errors.push(format!("{source} line {number}: write one protect: scope line, with every system in it"));
                     continue;
                 }
+                // "until 2027-01-31" at the end: after that day every call that names a system is blocked
+                let (entries, ends) = match scope::split_until(entries) {
+                    Ok(split) => split,
+                    Err(problem) => {
+                        errors.push(format!("{source} line {number}: {problem}"));
+                        continue;
+                    }
+                };
                 // each entry between commas
                 let mut scope = Scope::default();
                 for entry in entries.split(',').filter(|e| !e.trim().is_empty()) {
@@ -1496,6 +1504,8 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                         "{source} line {number}: protect: scope lists no systems"
                     ));
                 }
+                // the end date, if the line has one
+                scope.ends = ends;
                 rules.scope = Some(scope);
                 continue;
             }

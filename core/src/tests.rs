@@ -1299,6 +1299,42 @@ fn scope_lists_its_entries_for_log_lines() {
     assert!(!scope.outside_call(&none));
 }
 
+// the end date: before it the scope works, after it every system counts as outside
+#[test]
+fn scope_end_date() {
+    // a scope that ends far in the future, and one that ended long ago
+    let later =
+        crate::parse_rules("protect: scope \"app.client.com\" UNTIL 2999-12-31", "t").unwrap();
+    let ended =
+        crate::parse_rules("protect: scope \"app.client.com\" until 2020-01-31", "t").unwrap();
+    // the date is kept as written, and the list doesn't swallow it
+    let (later, ended) = (later.scope.unwrap(), ended.scope.unwrap());
+    assert_eq!(
+        (later.ends_on(), later.listed()),
+        (Some("2999-12-31"), &["app.client.com".to_string()][..])
+    );
+    // before the end the listed site is inside; after it the same site is outside
+    assert!(!later.outside_value("url", "https://app.client.com") && !later.ended());
+    assert!(ended.outside_value("url", "https://app.client.com") && ended.ended());
+    // after the end, a value that names no system still names no system
+    assert!(!ended.outside_value("text", "summary of findings"));
+    // the end is the first second of the next day, UTC (2020-01-31 ends at 2020-02-01 00:00:00 = 1580515200)
+    assert_eq!(ended.ends.as_ref().map(|e| e.1), Some(1_580_515_200));
+    // review finding: letters that change length in small letters (Kelvin sign, dotted I) never crash the reader
+    for odd in ["\u{212A}", "\u{130}", "\u{130}\u{212A}"] {
+        let line = format!("protect: scope \"app.client.com\" {odd} until 2020-01-31");
+        // a clear mistake to fix, never a crash
+        assert!(crate::parse_rules(&line, "t").is_err(), "{odd}");
+    }
+    // made-up dates are mistakes
+    for bad in ["2027-02-30", "2027-00-10", "2027-1-1", "soon"] {
+        assert!(
+            crate::parse_rules(&format!("protect: scope \"a.com\" until {bad}"), "t").is_err(),
+            "{bad}"
+        );
+    }
+}
+
 // odd text never makes the scope check crash
 #[test]
 fn scope_survives_odd_input() {

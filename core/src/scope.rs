@@ -8,6 +8,8 @@
 //! name on a company network ("ssh buildbox"), which no text check can see.
 
 use crate::decode::{decoded, strip_invisible};
+// the clock, to tell whether a scope's end date has passed
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The systems a team may work on. Anything else named in a tool call blocks it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub struct Scope {
     pub ipv6: Vec<[u16; 8]>,
     /// every entry as the rule wrote it (small letters, no quotes), so a log line can say which scope was checked
     pub written: Vec<String>,
+    /// "until 2027-01-31": the end date as written, and the second it ends (the start of the next day, UTC)
+    pub ends: Option<EndDate>,
 }
 
 /// Endings that mark a file, not a website: "main.rs" and "notes.txt" are not read as hosts on their own.
@@ -129,6 +133,88 @@ const HOST_KEYS: &[&str] = &[
     "url", "uri", "host", "hostname", "target", "domain", "address", "endpoint", "proxy", "ip",
 ];
 
+/// An end date as written ("2027-01-31") and the second the scope ends (the start of the next day, UTC).
+pub type EndDate = (String, i64);
+
+/// Split "until 2027-01-31" off the end of a scope line. Gives the entries and, if there is one, the end date
+/// as written with the second it ends (the start of the next day, UTC). A wrong date is a mistake to fix.
+pub(crate) fn split_until(entries: &str) -> Result<(&str, Option<EndDate>), String> {
+    // only look after the last quote, so a host can never be read as the word "until"
+    let after_quotes = entries.rfind(['"', '\'']).map_or(0, |i| i + 1);
+    // the tail with only A-Z made small, so every position still matches the original text byte for byte
+    let tail = entries[after_quotes..].to_ascii_lowercase();
+    // the word "until" with a space or the start before it, and a space after it
+    let Some(at) = tail
+        .match_indices("until")
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            (i == 0 || tail[..i].ends_with(char::is_whitespace))
+                && tail[i + 5..].starts_with(char::is_whitespace)
+        })
+        .last()
+    else {
+        // no end date: the scope lasts until the owner changes the rule
+        return Ok((entries, None));
+    };
+    // what comes after "until", without spaces
+    let day = tail[at + 5..].trim();
+    // the help shown with a wrong date
+    let help = "write the end date like until 2027-01-31 (year-month-day)";
+    // year, month and day, each a plain number of the right length
+    let parts: Vec<&str> = day.split('-').collect();
+    let [y, m, d] = parts[..] else {
+        return Err(format!("protect: scope end date \"{day}\": {help}"));
+    };
+    // each part must be digits only, 4-2-2 long
+    if y.len() != 4
+        || m.len() != 2
+        || d.len() != 2
+        || !day.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    {
+        return Err(format!("protect: scope end date \"{day}\": {help}"));
+    }
+    // the three numbers (they are digits only, so these always succeed)
+    let (y, m, d): (i64, i64, i64) = (
+        y.parse().unwrap_or(0),
+        m.parse().unwrap_or(0),
+        d.parse().unwrap_or(0),
+    );
+    // how many days that month has, with leap years for February
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let month_days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    // a day that doesn't exist (2027-02-30, 2027-13-01) is a mistake, not a guess
+    if y < 1970 || d < 1 || d > month_days {
+        return Err(format!(
+            "protect: scope end date \"{day}\" is not a real date: {help}"
+        ));
+    }
+    // the second the next day starts, UTC: the scope is over from then on
+    let end = (days_from_civil(y, m, d) + 1) * 86_400;
+    // the entries are everything before "until"; keep the date as written
+    Ok((&entries[..after_quotes + at], Some((day.to_string(), end))))
+}
+
+/// Days from 1 January 1970 to a date (the standard civil-calendar formula, years 1970 and later here).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    // count March as the first month, so a leap day falls at the end of the year
+    let y = if m <= 2 { y - 1 } else { y };
+    // 400-year blocks, and the year inside its block
+    let era = y.div_euclid(400);
+    let year_of_era = y - era * 400;
+    // the day of the year, counted from 1 March
+    let day_of_year = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    // the day inside the 400-year block, with leap years
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    // days since 1 January 1970 (719468 is that date in this count)
+    era * 146_097 + day_of_era - 719_468
+}
+
 /// Read one entry of the rule: a host name, a wildcard name, an IPv4 address or range, or an IPv6 address.
 pub(crate) fn read_entry(text: &str, scope: &mut Scope) -> Result<(), String> {
     // the entry without quotes and spaces, in small letters
@@ -192,6 +278,25 @@ fn base(word: &str) -> &str {
 }
 
 impl Scope {
+    /// True once the scope's end date has passed (always false with no end date).
+    pub fn ended(&self) -> bool {
+        // with no end date the scope never ends
+        let Some((_, end)) = &self.ends else {
+            return false;
+        };
+        // the clock in seconds; a clock set before 1970 reads as 0, which is never past an end date
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // ended from the first second of the day after the end date
+        now >= *end
+    }
+
+    /// The end date as the rule wrote it ("2027-01-31"), if there is one, for log lines and messages.
+    pub fn ends_on(&self) -> Option<&str> {
+        self.ends.as_ref().map(|(day, _)| day.as_str())
+    }
+
     /// The systems in the scope, as the rule wrote them, for log lines.
     pub fn listed(&self) -> &[String] {
         &self.written
@@ -213,6 +318,10 @@ impl Scope {
     /// or "host" argument every name counts as a host. The text is also read with codes undone (%-codes, HTML codes,
     /// base64...), and with tabs and line breaks taken out of addresses, as browsers do.
     pub fn outside_value(&self, key: &str, text: &str) -> bool {
+        // after the end date the permission is over: every system counts as outside, so read against an empty scope
+        if self.ended() {
+            return Scope::default().outside_value(key, text);
+        }
         // an argument that holds a host
         let host_key = is_host_key(key);
         // the text as it came (without invisible characters), then each decoded version
