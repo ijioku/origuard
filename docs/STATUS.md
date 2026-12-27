@@ -51,6 +51,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Orizen docs (27 Dec): the cheat sheet and study guide Dozen sent now match the engine: Rust does the enforcing, and
+     they cover `protect:` (links, injection, commands, meaning), `format:`, allow-lists, typos stopping startup and the GUIDE
+     words `instead:`, `memory:`, `save` and `search`. Every example in them loads under the strict parser.
    - Dangerous commands (27 Dec): `protect: commands` blocks a tool call that would wipe or format a disk, delete `/`, `~`,
      `C:\`, a system folder or a person's home folder, start a fork bomb, open up every file of a top folder (`chmod -R 777 /`),
      or run code fetched from the web (`curl | sh`, `iex (irm ...)`). It sees through `sudo -u`, `sh -c`, quotes, full paths,

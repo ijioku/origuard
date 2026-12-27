@@ -3,9 +3,9 @@
 ## 1. The Big Idea (ELI5)
 Think of **Orizen** like a **house rulebook** written in plain English inside `.zen` files.
 - **The AI** (like Oriana) is a helpful guest who reads the whole rulebook.
-- **OriGuard** (Python) is the **door lock** that actually enforces the safety rules before any dangerous action happens.
+- **OriGuard** (a rule engine written in Rust, used from Python, TypeScript or any language) is the **door lock** that actually enforces the safety rules before any dangerous action happens.
 
-**The AI never decides.** Even if an AI gets confused or tricked by text inside an email, note, or web page, Python checks the `.zen` locks first.
+**The AI never decides.** Even if an AI gets confused or tricked by text inside an email, note, or web page, OriGuard checks the `.zen` locks first.
 
 ---
 
@@ -14,9 +14,9 @@ Every line in a `.zen` file belongs to one of **3 honest layers**. Knowing which
 
 | Layer | Keywords | Enforced by Python? | Plain-English Meaning |
 |---|---|---|---|
-| **LOCK** | `never_do:`, `never_say:`, `when:`, `default =` | **Yes (Guaranteed)** | Python stops blocked tools, catches banned phrases, and adds reminders. |
-| **SETTING** | `define:` (known names: models, speed, `name`, `user`) | **Yes (Read by code)** | Locked to `.zen` files — nobody can change the AI's name or model in chat. |
-| **GUIDE** | `do:` and any other `define:` (e.g. `define: health = first`) | **No (AI best effort)** | Helpful advice sent to the AI, not a hard lock. |
+| **LOCK** | `never_do:`, `never_say:`, `when:`, `protect:`, `format:`, `default =` | **Yes (enforced by code)** | OriGuard stops blocked tools, catches banned phrases, hides secrets, checks links and commands, and adds reminders. |
+| **SETTING** | `define:` (known names: models, speed, `name`, `user`) | **Yes (read by the app)** | Locked to `.zen` files — nobody can change the AI's name or model in chat. |
+| **GUIDE** | `do:`, `instead:`, `memory:`, `save`, `search` and any other `define:` (e.g. `define: health = first`) | **No (AI best effort)** | Helpful advice sent to the AI, not a hard lock. |
 
 ---
 
@@ -36,13 +36,13 @@ never_do: delete_file             # No policy written = block (fail-safe)
 ```
 never_say: you are useless
 ```
-Python checks every AI reply and replaces it if the phrase appears — even with tricks like `"you're USELESS"`, `"use less"`, `"u r useless"`, `"y.o.u a.r.e u.s.e.l.e.s.s"`, or `"us3l3ss"`.
+OriGuard checks every AI reply and replaces it if the phrase appears — even with tricks like `"you're USELESS"`, `"use less"`, `"u r useless"`, `"y.o.u a.r.e u.s.e.l.e.s.s"`, or `"us3l3ss"`.
 
 ### C. `when:` — Guarantee a reminder (LOCK)
 ```
 when: skipped food, didn't eat, no food = remind "Please eat something first. Health first."
 ```
-Commas mean **OR**. Python checks the user's message; if any trigger matches, Python always appends the reminder to the reply even if the AI forgets. Missing `=` or missing quotes stops startup and names the line number.
+Commas mean **OR**. OriGuard checks the user's message; if any trigger matches, it always appends the reminder to the reply even if the AI forgets. Missing `=` or missing quotes stops startup and names the line number.
 
 ### D. `default =` — Catch-all for unlisted tools (LOCK)
 ```
@@ -50,18 +50,35 @@ default = ask
 ```
 Sets what happens to any tool with no `never_do:` rule. If left out, OriGuard defaults to `ask`.
 
-### E. `define:` — Settings & Guides (SETTING or GUIDE)
+### E. `protect:` — Guard secrets, links and commands (LOCK)
 ```
-define: main_model = qwen2.5:3b   # SETTING: read by Python
+protect: secrets = block                    # a reply holding an API key or password is stopped
+protect: personal_data                      # emails, phones and card numbers are hidden
+protect: links except "mysite.com" = block  # only links to your own websites get through
+protect: injection                          # spots "ignore previous instructions" in incoming text
+protect: commands                           # blocks tool calls like "rm -rf /" that wreck the computer
+```
+`protect: meaning` adds the paid meaning check from OriGuard Pro.
+
+### F. `format:` — Shape of the reply (LOCK)
+```
+format: json                       # the reply must be valid JSON
+format: headings Summary, Answer   # ...or have these headings, in this order
+```
+
+### G. `define:` — Settings & Guides (SETTING or GUIDE)
+```
+define: main_model = qwen2.5:3b   # SETTING: read by the app
 define: name = Oriana             # SETTING: locked to .zen files (cannot rename in chat)
 define: health = first            # GUIDE: advice to the AI only
 ```
 
-### F. `do:` — Behavior advice (GUIDE)
+### H. `do:` and `instead:` — Behavior advice (GUIDE)
 ```
 do: write answers in short paragraphs
+instead: skip a part = write it in one line
 ```
-Sent to the AI as guidance. Nothing in Python forces it.
+Sent to the AI as guidance. Nothing in the code forces it.
 
 ---
 
@@ -77,6 +94,8 @@ never_say: you are useless
 when: skipped food, no food = remind "Please eat something first. Health first."
 never_do: write_file = ask
 never_do: delete_file = block
+protect: secrets = block
+protect: commands
 default = ask
 ```
 
@@ -94,9 +113,9 @@ default = ask
 
 1. It defaults to **`block`** (fail-closed).
 2. **GUIDE** (AI best effort — not enforced by Python).
-3. **No.** Python enforces `block` before the tool can ever run.
+3. **No.** OriGuard enforces `block` before the tool can ever run.
 4. **OR** — matching *either* phrase triggers the reminder.
-5. Startup stops with a **`ZenError`** naming the exact line number (never silently ignored).
+5. Startup stops with a **`ZenError`** naming the exact line number and saying how to write it (`Never_do:` and `never do:` stop it too, so a rule is never silently ignored).
 
 </details>
 
