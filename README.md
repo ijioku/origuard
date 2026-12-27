@@ -26,6 +26,7 @@ protect: personal_data         # emails, phone numbers and card numbers are hidd
 protect: links except "mysite.com", "*.partner.org" = block   # link lock: only these websites
 protect: injection             # guard.check_input(text) spots "ignore previous instructions" and similar tricks
 protect: commands              # a tool call that would wipe a disk or delete a top folder ("rm -rf /") is blocked
+protect: scope "app.client.com", "*.client.com", "10.20.0.0/16"   # testing profile: tool calls may only name these systems
 protect: meaning               # also check by meaning (paid add-on, origuard-pro; won't start without it)
 format: json                   # check_text fails unless the reply is valid JSON
 format: headings Summary, Answer   # ...or unless each heading starts a line, in this order
@@ -57,6 +58,16 @@ paths, Windows paths, argument lists and base64. It reads every argument of a to
 (`run_shell`, `terminal`), and arguments named like a command (`command`, `cmd`, `args`) in any other tool. Ordinary commands
 such as `rm -rf build/` and `cd dist && rm -rf *` pass. Code in Python or other languages isn't read. It is designed to reduce risk:
 a list can't know every harmful command, so a general "run code" tool should still be `= ask`.
+
+`protect: scope` is a testing profile for security teams with written permission to test some systems. A tool call whose
+arguments name any other website, host name, IP address or range is blocked, so an AI agent stays inside that permission.
+It reads addresses in URLs, commands (`curl`, `ssh`, `nmap` and other network programs, with their proxy and jump-host
+options), IPv4 ranges and lists, IPv6, and the odd forms browsers and tools accept (`http:/host`, one big number, hex,
+`[.]`, %-codes, base64). An address that tools could read in more than one way counts as outside. In an argument named
+like `url` or `host`, every name is a host; elsewhere a name counts when it has a website ending, a path or a port.
+The scope only narrows what an agent may touch: it adds no attack abilities, and it can't be loosened with `= ask`.
+It is designed to reduce risk: a host name can point somewhere else than its name says (DNS), and a plain word can be
+a host on a company network, which no text check can see.
 
 `protect: injection` makes `guard.check_input(text)` look for known prompt-injection tricks in text the AI is about to read:
 a user's message, or a tool result such as a web page or email. It catches common wordings, including number swaps and extra words,

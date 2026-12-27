@@ -1050,6 +1050,8 @@ fn dangerous_commands_are_blocked() {
             "{ok}"
         );
     }
+    // in a "url" argument every name is a host, but in a note a file name is just a file name
+    assert_eq!(r.policy_for_call("write_note", &[("text", "read main.rs")]), Policy::Allow);
     // ways the review found round the first version: each is blocked now
     for bad in [
         "sh -c \"rm -rf /\"",
@@ -1178,4 +1180,112 @@ fn weak_spot_readers_survive_odd_input() {
         let _ = crate::spaced_runs(odd);
         let _ = crate::decoded(odd);
     }
+}
+
+// protect: scope (27 Dec): a testing profile that keeps an AI agent on the systems a team may test
+#[test]
+fn scope_keeps_calls_on_listed_systems() {
+    // the scope: one host, every name under client.com, and one IPv4 range
+    let r = parse_rules(
+        "default = allow\nprotect: scope \"app.client.com\", \"*.client.com\", \"10.20.0.0/16\"",
+        "t",
+    )
+    .unwrap();
+    // inside the scope: allowed
+    for ok in [
+        "https://app.client.com/login",
+        "nmap 10.20.0.0/24",
+        "ssh root@10.20.0.7",
+        "api.client.com",
+    ] {
+        assert_eq!(
+            r.policy_for_call("http_get", &[("url", ok)]),
+            Policy::Allow,
+            "{ok}"
+        );
+    }
+    // outside the scope, or unclear: blocked
+    for bad in [
+        "https://evil.com",
+        "nmap 10.0.0.0/8",
+        "nmap 10.20.0.0/8",
+        "http://app.client.com@evil.com/",
+        "http://167772165/",
+        "010.20.0.5",
+        "https://evil[.]com",
+        "http://localhost:8080",
+        "nmap 10.20.0.1-300",
+    ] {
+        assert_eq!(
+            r.policy_for_call("http_get", &[("url", bad)]),
+            Policy::Block,
+            "{bad}"
+        );
+    }
+    // ways the review found round the first version: each is blocked now
+    for bad in [
+        "http:/evil.com",
+        "http://app.client.com\t.evil.com",
+        "curl --resolve app.client.com:443:8.8.8.8 https://app.client.com",
+        "nmap 8,10.20.0.5",
+        "masscan 10.20.0.0-10.30.0.0",
+        "ping 0x08080808",
+        "::ffff:8.8.8.8",
+        "ssh -J evilhost root@10.20.0.7",
+    ] {
+        assert_eq!(
+            r.policy_for_call("terminal", &[("command", bad)]),
+            Policy::Block,
+            "{bad}"
+        );
+    }
+    // ordinary code and text the review found blocked: each passes now
+    for ok in [
+        "import os; os.path.join(a, b)",
+        "npm install lodash@4.17.21",
+        "meeting at 10:20:30",
+        "Windows 10.0.19045.1234",
+    ] {
+        assert_ne!(
+            r.policy_for_call("terminal", &[("command", ok)]),
+            Policy::Block,
+            "{ok}"
+        );
+    }
+    // a scope that would let in most of the internet is a mistake
+    for wide in [
+        "protect: scope \"*.com\"",
+        "protect: scope \"0.0.0.0/0\"",
+        "protect: scope \"a.com\" = ask",
+    ] {
+        assert!(parse_rules(wide, "t").is_err(), "{wide}");
+    }
+}
+
+// odd text never makes the scope check crash
+#[test]
+fn scope_survives_odd_input() {
+    let r = parse_rules("protect: scope \"10.20.0.0/16\"", "t").unwrap();
+    let scope = r.scope.as_ref().unwrap();
+    for odd in [
+        "",
+        "://",
+        "@",
+        "[",
+        "[]",
+        "::",
+        ":::::::::",
+        "1.2.3.4/",
+        "/32",
+        "http://[",
+        "é.é",
+        "0x",
+        "-.-.-.-",
+        "*.*.*.*",
+    ] {
+        let _ = scope.outside(odd);
+    }
+    // a long text is still quick
+    let long = "see 10.20.0.1 and app notes ".repeat(20_000);
+    assert!(!scope.outside(&long));
 }

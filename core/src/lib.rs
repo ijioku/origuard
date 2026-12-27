@@ -20,6 +20,7 @@ pub use format::Format;
 pub mod commands;
 pub mod injection;
 pub mod json_keys;
+pub mod scope;
 pub use checks::{run_tests, TestResult};
 pub use json_keys::json_has_duplicate_keys;
 pub mod limits;
@@ -31,6 +32,7 @@ pub use order::{After, MAX_CHAT_NAME};
 pub mod sensitive;
 pub use commands::find_dangerous_command;
 pub use injection::{find_injection, find_tool_trick};
+pub use scope::Scope;
 pub use sensitive::{find_sensitive, Finding, Kind};
 
 /// What happens when the AI wants to use a tool, from weakest to strictest.
@@ -96,6 +98,8 @@ pub struct Rules {
     pub check_injection: bool,
     /// `protect: commands`: block tool calls that would run a command that wrecks the computer
     pub check_commands: bool,
+    /// `protect: scope "..."`: the only systems tool calls may name (a testing profile for security teams)
+    pub scope: Option<Scope>,
     /// `protect: meaning`: also check by meaning (needs a meaning checker, a paid add-on).
     /// What a flagged tool call gets: Block, or Ask with `protect: meaning = ask`.
     pub meaning: Option<Policy>,
@@ -135,6 +139,7 @@ impl Default for Rules {
             hide: Vec::new(),
             check_injection: false,
             check_commands: false,
+            scope: None,
             meaning: None,
             limits: Vec::new(),
             after: Vec::new(),
@@ -1454,6 +1459,37 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
         } else if let Some(body) = line.strip_prefix("protect:") {
             // "protect: secrets, emails, injection = block"; without "= ..." data is hidden (redacted)
             let (list, action) = body.split_once('=').unwrap_or((body, "redact"));
+            // "protect: scope "app.client.com", "10.20.0.0/16"": the only systems tool calls may name
+            if let Some(entries) = strip(list)
+                .strip_prefix("scope")
+                .filter(|rest| rest.starts_with([' ', '"', '\'']))
+            {
+                // a scope always blocks: "= ask" or "= redact" would let an agent step outside it
+                if !matches!(strip(action).to_lowercase().as_str(), "redact" | "block") {
+                    errors.push(format!("{source} line {number}: protect: scope always blocks (write it with = block or nothing)"));
+                    continue;
+                }
+                // one scope line per file, so the list can't be split up and misread
+                if rules.scope.is_some() {
+                    errors.push(format!("{source} line {number}: write one protect: scope line, with every system in it"));
+                    continue;
+                }
+                // each entry between commas
+                let mut scope = Scope::default();
+                for entry in entries.split(',').filter(|e| !e.trim().is_empty()) {
+                    if let Err(problem) = scope::read_entry(entry, &mut scope) {
+                        errors.push(format!("{source} line {number}: {problem}"));
+                    }
+                }
+                // an empty scope would block every call that names any system, which is allowed but almost surely a mistake
+                if scope == Scope::default() {
+                    errors.push(format!(
+                        "{source} line {number}: protect: scope lists no systems"
+                    ));
+                }
+                rules.scope = Some(scope);
+                continue;
+            }
             if clean_name(list) == "meaning" {
                 // "protect: meaning" blocks what it flags; "= ask" asks a person instead
                 match strip(action).to_lowercase().as_str() {
@@ -1542,7 +1578,7 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     }
                     None => errors.push(format!(
                         "{source} line {number}: protect: doesn't know '{word}' \
-                         (use secrets, emails, phones, cards, personal_data, links, injection, commands or meaning)"
+                         (use secrets, emails, phones, cards, personal_data, links, injection, commands, scope or meaning)"
                     )),
                 }
             }
@@ -1823,6 +1859,15 @@ impl Rules {
         };
         if said.is_some() {
             return Policy::Block;
+        }
+        // `protect: scope`: a call that names a system outside the scope is blocked, whatever tool it is
+        if let Some(scope) = self.scope.as_ref() {
+            if args
+                .iter()
+                .any(|(k, v)| scope.outside_value(k.as_ref(), v.as_ref()))
+            {
+                return Policy::Block;
+            }
         }
         // `protect: commands`: a command that wrecks the computer blocks the call, in one value or split over several
         if self.check_commands {

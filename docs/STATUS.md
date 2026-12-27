@@ -51,6 +51,11 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Scope profile (27 Dec, Dozen's ask for security teams): `protect: scope "app.client.com", "*.client.com", "10.20.0.0/16"`
+     blocks a tool call that names any other system. It reads URLs, network commands and their proxy options, IPv4 ranges
+     and nmap lists, IPv6 and odd address forms; unclear addresses count as outside. A Claude review found 6 ways out and
+     2 false alarms in the first version; all fixed. 39 scope attacks stopped, 25 ordinary texts pass. Not yet: log entries
+     with the scope, signed scopes, an end date. Rust engine only; plain Python refuses the rule.
    - Weak spots closed (27 Dec, Dozen's ask): a banned phrase in a Caesar code (letters moved 1 to 25 places), a banned
      phrase of 4+ words with one extra word inside (not a 'not' word), a key written with spaces, tabs or commas between its
      letters, and Pig Latin. A Claude review found 5 more gaps in the first version; all fixed. 358 of 368 attacks stopped,
