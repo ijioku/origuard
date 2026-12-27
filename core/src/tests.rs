@@ -1362,3 +1362,23 @@ fn scope_survives_odd_input() {
     let long = "see 10.20.0.1 and app notes ".repeat(20_000);
     assert!(!scope.outside(&long));
 }
+
+// a program with no signature checker refuses every signed scope (fail closed), and the word "signed" in a host is a host
+#[test]
+fn signed_scope_without_a_checker() {
+    // the core tests never hand in a checker, so any signature is refused
+    let sig = "A".repeat(86);
+    let line = format!("protect: scope \"app.client.com\" signed {sig}");
+    let err = crate::parse_rules(&line, "t").unwrap_err().to_string();
+    assert!(err.contains("can't check signatures"), "{err}");
+    // "signed" inside a quoted host is part of the host
+    let host = crate::parse_rules("protect: scope \"signed.client.com\"", "t").unwrap();
+    assert_eq!(host.scope.unwrap().listed(), ["signed.client.com"]);
+    // the signed text lists each entry, then the end date
+    let text =
+        crate::scope::signed_message(&["a.com".into(), "10.0.0.0/16".into()], Some("2027-01-31"));
+    assert_eq!(
+        text,
+        "origuard-scope-v1\na.com\n10.0.0.0/16\nuntil 2027-01-31"
+    );
+}

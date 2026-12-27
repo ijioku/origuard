@@ -11,6 +11,8 @@ fn usage() -> ! {
 }
 
 fn main() {
+    // signed scopes are checked with the owner's built-in public keys, before any rules are read
+    core::scope::set_signature_check(origuard_licence::check_scope);
     // read the command line
     let mut args = std::env::args().skip(1);
     let (mut path, mut host, mut port) = (None, "127.0.0.1".to_string(), "7878".to_string());

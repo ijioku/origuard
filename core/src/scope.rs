@@ -10,6 +10,87 @@
 use crate::decode::{decoded, strip_invisible};
 // the clock, to tell whether a scope's end date has passed
 use std::time::{SystemTime, UNIX_EPOCH};
+// holds the signature checker, set once when a program starts
+use std::sync::OnceLock;
+
+/// Checks an owner's signature: (the signed text, the signature) -> true if one of the owner's keys made it.
+/// The engine has no crypto of its own (no third-party crates), so each program hands it one at start.
+pub type SignatureCheck = fn(message: &str, signature: &str) -> bool;
+
+/// The signature checker for this program. Set once: a later call can't swap in a looser one.
+static SIGNATURE_CHECK: OnceLock<SignatureCheck> = OnceLock::new();
+
+/// Hand the engine its signature checker (programs call this once, before reading rules).
+/// True if this call set it; false if one was set already (the first one stays).
+pub fn set_signature_check(check: SignatureCheck) -> bool {
+    SIGNATURE_CHECK.set(check).is_ok()
+}
+
+/// The exact text the owner signs for a scope: a fixed first line, every entry as written, and the end date.
+/// The signature covers all of it, so adding, removing or changing one system or the date breaks it.
+pub fn signed_message(listed: &[String], ends_on: Option<&str>) -> String {
+    // the first line names the kind of text, so a scope signature can't be passed off as a licence key
+    let mut text = String::from("origuard-scope-v1\n");
+    // one entry per line, in the order written
+    for entry in listed {
+        text.push_str(entry);
+        text.push('\n');
+    }
+    // the end date, or "none" when the scope has no end
+    text.push_str("until ");
+    text.push_str(ends_on.unwrap_or("none"));
+    text
+}
+
+/// The environment setting that makes a signed scope required (set by whoever runs the agent, not in the rules).
+pub const REQUIRE_SIGNED: &str = "ORIGUARD_REQUIRE_SIGNED_SCOPE";
+
+/// Split "signed <signature>" off the end of a scope line. Gives the rest of the line and the signature, if any.
+pub(crate) fn split_signed(entries: &str) -> Result<(&str, Option<String>), String> {
+    // only look after the last quote, so a host can never be read as the word "signed"
+    let after_quotes = entries.rfind(['"', '\'']).map_or(0, |i| i + 1);
+    // the tail with only A-Z made small, so positions still match the original text byte for byte
+    let tail = entries[after_quotes..].to_ascii_lowercase();
+    // the word "signed" with a space or the start before it, and a space after it
+    let Some(at) = tail
+        .match_indices("signed")
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            (i == 0 || tail[..i].ends_with(char::is_whitespace))
+                && tail[i + 6..].starts_with(char::is_whitespace)
+        })
+        .last()
+    else {
+        // no signature on this line
+        return Ok((entries, None));
+    };
+    // the signature as written (original letters: it is case-sensitive)
+    let signature = entries[after_quotes + at + 6..].trim();
+    // a signature is one word of base64 letters (A-Z, a-z, 0-9, - and _), 86 of them for Ed25519
+    if signature.len() != 86
+        || !signature
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("protect: scope signature is damaged: copy the whole signed line again".into());
+    }
+    // the rest of the line is everything before "signed"
+    Ok((&entries[..after_quotes + at], Some(signature.to_string())))
+}
+
+/// Check a scope's signature with the program's checker. A program with no checker can't trust any signature.
+pub(crate) fn check_signature(message: &str, signature: &str) -> Result<(), String> {
+    // no checker handed in: refuse rather than guess (fail closed)
+    let Some(check) = SIGNATURE_CHECK.get() else {
+        return Err("protect: scope is signed, but this program can't check signatures".into());
+    };
+    // the checker says whether one of the owner's keys made this signature for this exact text
+    if check(message, signature) {
+        Ok(())
+    } else {
+        Err("protect: scope signature doesn't match: the scope was changed after signing, or signed with another key".into())
+    }
+}
 
 /// The systems a team may work on. Anything else named in a tool call blocks it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,6 +105,8 @@ pub struct Scope {
     pub written: Vec<String>,
     /// "until 2027-01-31": the end date as written, and the second it ends (the start of the next day, UTC)
     pub ends: Option<EndDate>,
+    /// true when the owner's signature on this scope was checked and matched
+    pub signed: bool,
 }
 
 /// Endings that mark a file, not a website: "main.rs" and "notes.txt" are not read as hosts on their own.

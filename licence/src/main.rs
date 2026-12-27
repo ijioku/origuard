@@ -3,6 +3,8 @@
 //!   origuard-licence keygen <file>            make a key pair; the private key goes in <file> (keep it secret,
 //!                                             never commit it), the public key is printed
 //!   origuard-licence sign <private key file> <id> <customer> <plan> <features,comma,separated> <expires YYYY-MM-DD>
+//!   origuard-licence sign-scope <private key file> <rules file>
+//!                                             print the rules file's protect: scope line, signed, to paste back in
 //!   origuard-licence check <key> [public key]  check a key (with the built-in public keys, or the one given)
 use std::process::ExitCode;
 
@@ -21,13 +23,14 @@ fn main() -> ExitCode {
                 })
                 .map(|key| println!("{key}"))
         }
+        ["sign-scope", file, rules] => sign_scope(file, rules),
         ["check", key] => show(origuard_licence::check(key, origuard_licence::today())),
         ["check", key, public] => show(origuard_licence::check_with(
             key,
             &[public],
             origuard_licence::today(),
         )),
-        _ => Err("usage: origuard-licence keygen <file> | sign <private key file> <id> <customer> <plan> <features> <YYYY-MM-DD> | check <key> [public key]".into()),
+        _ => Err("usage: origuard-licence keygen <file> | sign <private key file> <id> <customer> <plan> <features> <YYYY-MM-DD> | sign-scope <private key file> <rules file> | check <key> [public key]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -35,6 +38,68 @@ fn main() -> ExitCode {
             eprintln!("origuard-licence: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Sign the protect: scope line of a rules file and print the signed line to paste back in.
+fn sign_scope(key_file: &str, rules_file: &str) -> Result<(), String> {
+    // signing reads the scope without its signature, so a "signed scope required" setting must not stop it here
+    std::env::remove_var(origuard_core::scope::REQUIRE_SIGNED);
+    // the private key, read from its file on this computer (it is never printed)
+    let secret = std::fs::read_to_string(key_file)
+        .map_err(|e| format!("can't read the private key file: {e}"))?;
+    // the rules file, as text
+    let text = std::fs::read_to_string(rules_file)
+        .map_err(|e| format!("can't read the rules file: {e}"))?;
+    // the rules with any old signature taken off the scope line, so a changed scope can be signed again
+    let unsigned: String = text
+        .lines()
+        .map(
+            |line| match line.trim_start().starts_with("protect:") && line.contains("scope") {
+                // the part before an old " signed ..." (the signature is always the last word)
+                true => strip_old_signature(line),
+                // every other line stays as it is
+                false => line.to_string(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join("\n");
+    // read the rules the same way the guard will; a mistake in them is shown and nothing is signed
+    let rules = origuard_core::parse_rules(&unsigned, rules_file).map_err(|e| e.to_string())?;
+    // the scope line must be there
+    let scope = rules
+        .scope
+        .ok_or("the rules file has no protect: scope line to sign")?;
+    // the exact text the guard checks, and its signature
+    let message = origuard_core::scope::signed_message(scope.listed(), scope.ends_on());
+    let signature = origuard_licence::sign_scope(&secret, &message)?;
+    // the systems, each in quotes, then the end date if there is one
+    let systems: Vec<String> = scope.listed().iter().map(|e| format!("\"{e}\"")).collect();
+    let until = scope
+        .ends_on()
+        .map(|d| format!(" until {d}"))
+        .unwrap_or_default();
+    // the signed line to paste in place of the old scope line
+    println!(
+        "protect: scope {}{until} signed {signature}",
+        systems.join(", ")
+    );
+    // warn if this key isn't one the guard trusts (built into OriGuard), so the line would be refused
+    if !origuard_licence::check_scope(&message, &signature) {
+        eprintln!("origuard-licence: warning: this key is not one of the owner keys built into OriGuard, so the guard will refuse this line");
+    }
+    Ok(())
+}
+
+/// A scope line without its old "signed <signature>" ending (unchanged if it has none).
+fn strip_old_signature(line: &str) -> String {
+    // the last word "signed" with spaces round it, after the last quote
+    let after_quotes = line.rfind(['"', '\'']).map_or(0, |i| i + 1);
+    match line[after_quotes..].to_ascii_lowercase().rfind(" signed ") {
+        // keep what came before it
+        Some(at) => line[..after_quotes + at].to_string(),
+        // no old signature
+        None => line.to_string(),
     }
 }
 

@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 origuard-core = { path = "../../core" }
+# checks the owner's signature on a signed protect: scope line
+origuard-licence = { path = "../../licence" }
 napi = { version = "3", default-features = false, features = ["napi4"] }
 napi-derive = "3"
 

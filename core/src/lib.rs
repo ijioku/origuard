@@ -1475,6 +1475,14 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                     continue;
                 }
                 // "until 2027-01-31" at the end: after that day every call that names a system is blocked
+                // "signed <signature>" at the very end: the owner's stamp on the whole scope
+                let (entries, signature) = match scope::split_signed(entries) {
+                    Ok(split) => split,
+                    Err(problem) => {
+                        errors.push(format!("{source} line {number}: {problem}"));
+                        continue;
+                    }
+                };
                 let (entries, ends) = match scope::split_until(entries) {
                     Ok(split) => split,
                     Err(problem) => {
@@ -1506,6 +1514,14 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 }
                 // the end date, if the line has one
                 scope.ends = ends;
+                // a signature must match the exact entries and date, or the rules don't load
+                if let Some(signature) = signature {
+                    let message = scope::signed_message(scope.listed(), scope.ends_on());
+                    match scope::check_signature(&message, &signature) {
+                        Ok(()) => scope.signed = true,
+                        Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
+                    }
+                }
                 rules.scope = Some(scope);
                 continue;
             }
@@ -1632,6 +1648,16 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
             // any other line is a mistake: a rule that isn't read must never be skipped quietly
             errors.push(format!("{source} line {number}: {}", not_a_rule(line)));
         }
+    }
+    // whoever runs the agent can require a signed scope (ORIGUARD_REQUIRE_SIGNED_SCOPE=1), so an unsigned or
+    // missing scope line can't be slipped into the rules file
+    if std::env::var(scope::REQUIRE_SIGNED).is_ok_and(|v| v.trim() == "1")
+        && !rules.scope.as_ref().is_some_and(|s| s.signed)
+    {
+        errors.push(format!(
+            "{source}: a signed protect: scope line is required here ({}=1), and this file has none",
+            scope::REQUIRE_SIGNED
+        ));
     }
     if errors.is_empty() {
         rules.prepare();

@@ -22,6 +22,8 @@ fn usage() -> ! {
 }
 
 fn main() {
+    // signed scopes are checked with the owner's built-in public keys, before any rules are read
+    core::scope::set_signature_check(origuard_licence::check_scope);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(split) = args.iter().position(|a| a == "--") else {
         usage()
