@@ -851,10 +851,13 @@ fn resolve_dots(path: &str) -> String {
             ".." if kept.last().is_some_and(|k| !k.is_empty() && *k != "..") => {
                 kept.pop();
             }
+            // "/.." is still "/": nothing is above the top folder
+            ".." if kept.len() == 1 && kept[0].is_empty() => {}
             // any other folder or name is kept
             other => kept.push(other),
         }
     }
+    // the folders put back together with "/"
     kept.join("/")
 }
 
@@ -884,8 +887,8 @@ fn same_path(actual: &str) -> Vec<String> {
             .min()
             .unwrap_or(p.len());
         // "/home/user/x/../secret.txt" is "/home/user/secret.txt": work out "." and ".." folders too
-        let resolved = resolve_dots(&p);
-        for form in [p.as_str(), &p[..cut], resolved.as_str()] {
+        let (resolved, resolved_cut) = (resolve_dots(&p), resolve_dots(&p[..cut]));
+        for form in [p.as_str(), &p[..cut], resolved.as_str(), resolved_cut.as_str()] {
             let form = form
                 .trim_matches(is_space)
                 .trim_end_matches([' ', '.', '/']);
@@ -920,7 +923,9 @@ impl Condition {
         };
         if matches!(self.op, Op::Matches | Op::NotMatches) {
             // hidden characters can't help a value fit an allow-list or dodge a block-list
-            let actual = strip_invisible(actual).to_lowercase();
+            // the value as written (the shell reading needs its capitals: "\\U" and "\\u" differ), then in small letters
+            let written = strip_invisible(actual).into_owned();
+            let actual = written.to_lowercase();
             let patterns: Vec<String> = match &self.expected {
                 Expected::List(list) => list.iter().map(|p| p.to_lowercase()).collect(),
                 Expected::Text(t) => vec![t.to_lowercase()],
@@ -934,10 +939,15 @@ impl Condition {
                     || same_path(&actual).iter().any(|p| fits(p))
                     // "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops
                     // quotes, so a value it would change counts if it could name anything the block-list names
+                    // (only for one shell word, like a path: ordinary text with spaces is not a file name, so
+                    // JSON, "${name}" templates and "for i in {1..10}" are left alone)
                     || ((actual.contains(['*', '?', '[', '{', '\'', '"', '\\']) || actual.contains(char::is_control))
-                        && std::iter::once(actual.clone())
-                            .chain(same_path(&actual))
-                            .flat_map(|v| shell_forms(&v))
+                        && !actual.contains(' ')
+                        // read as the shell would from the value as written, then in small letters like the rules
+                        && shell_forms(&written)
+                            .into_iter()
+                            .map(|v| v.to_lowercase())
+                            .flat_map(|v| std::iter::once(v.clone()).chain(same_path(&v)))
                             .any(|v| fits(&v) || patterns.iter().any(|p| shell_overlap(&v, p))))
             } else {
                 let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
@@ -1185,8 +1195,10 @@ fn ansi_escape(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<char>
         char::from_u32(n)
     };
     match first {
-        // "\\x2e": up to two hex digits
+        // "\\x2e": up to two hex digits; "\\u002e" up to four; "\\U0000002e" up to eight
         'x' => number(16, 2, None),
+        'u' => number(16, 4, None),
+        'U' => number(16, 8, None),
         // "\\056": up to three octal digits (the first one already read)
         d if d.is_digit(8) => number(8, 2, d.to_digit(8)),
         // any other escape: the character itself
@@ -1226,7 +1238,7 @@ fn range_braces_to_star(text: &str) -> String {
 fn expand_braces(text: &str, max: usize) -> Vec<String> {
     // more than 8 "{" or a very long value: don't write out choices at all (that could take too long);
     // everything from the first "{" to the last "}" becomes "**", which stands for any choice
-    if text.matches('{').count() > 8 || text.len() > 2000 {
+    if text.matches('{').count() > 64 || text.len() > 2000 {
         if let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) {
             if a < b {
                 return vec![format!("{}**{}", &text[..a], &text[b + 1..])];
@@ -1234,6 +1246,10 @@ fn expand_braces(text: &str, max: usize) -> Vec<String> {
         }
         // a "{" with no "}" after it is a plain character
         return vec![text.to_string()];
+    }
+    // more than 8 "{": too many to write out, so each group of choices becomes "**" (a "{" with no "," stays)
+    if text.matches('{').count() > 8 {
+        return vec![braces_to_star(text)];
     }
     // every choice, or the whole text with "**" for its braces when there are too many
     let mut out = Vec::new();

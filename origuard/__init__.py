@@ -466,6 +466,7 @@ def _wider_patterns(patterns):
 # Other ways to write the same file, for block-lists (see the Rust engine's same_path)
 # A path with its "." and ".." folders worked out ("/a/x/../b/./c" -> "/a/b/c"); ".." past the start stays
 def _resolve_dots(path):
+    # the folders kept so far
     kept = []
     for part in path.split("/"):
         # "." is the same folder
@@ -474,9 +475,13 @@ def _resolve_dots(path):
         # ".." goes up one folder, if there is one to leave
         if part == ".." and kept and kept[-1] not in ("", ".."):
             kept.pop()
+        # "/.." is still "/": nothing is above the top folder
+        elif part == ".." and kept == [""]:
+            continue
         # any other folder or name is kept
         else:
             kept.append(part)
+    # the folders put back together with "/"
     return "/".join(kept)
 
 
@@ -492,7 +497,7 @@ def _same_path(actual):
         # what comes behind these is not part of the file's name for at least some programs
         cut = min([p.index(m) for m in ("\0", "?", "#", "::") if m in p] or [len(p)])
         # "/home/user/x/../secret.txt" is "/home/user/secret.txt": work out "." and ".." folders too
-        for form in (p, p[:cut], _resolve_dots(p)):
+        for form in (p, p[:cut], _resolve_dots(p), _resolve_dots(p[:cut])):
             form = form.strip().rstrip(" ./")
             if form and form not in out:
                 out.append(form)
@@ -562,6 +567,7 @@ def _ansi_escape(value, i):
     # nothing after the "\\"
     if i >= len(value):
         return None, i
+    # the letter or digit after the "\\", and move past it
     first = value[i]
     i += 1
 
@@ -575,9 +581,13 @@ def _ansi_escape(value, i):
             else:
                 break
         return chr(n)
-    # "\\x2e": up to two hex digits
+    # "\\x2e": up to two hex digits; "\\u002e" up to four; "\\U0000002e" up to eight
     if first == "x":
         return number(16, "0123456789abcdef", 2, 0), i
+    if first == "u":
+        return number(16, "0123456789abcdef", 4, 0), i
+    if first == "U":
+        return number(16, "0123456789abcdef", 8, 0), i
     # "\\056": up to three octal digits (the first one already read)
     if first in "01234567":
         return number(8, "01234567", 2, int(first)), i
@@ -641,9 +651,12 @@ def _braces_to_star(text):
 # "{a,b}" written out as each choice; nested braces too. Over `limit` choices in all, every group becomes "*".
 def _expand_braces(text, limit):
     # more than 8 "{" or a very long value: write out nothing; from the first "{" to the last "}" becomes "**"
-    if text.count("{") > 8 or len(text) > 2000:
+    if text.count("{") > 64 or len(text) > 2000:
         a, b = text.find("{"), text.rfind("}")
         return [text[:a] + "**" + text[b + 1:]] if -1 < a < b else [text]
+    # more than 8 "{": too many to write out, so each group of choices becomes "**" (a "{" with no "," stays)
+    if text.count("{") > 8:
+        return [_braces_to_star(text)]
     # every choice written out, stopping as soon as there are too many
     out = []
 
@@ -770,7 +783,9 @@ def _patterns_overlap(a, b, a_shell=False):
 def _value_matches(op, expected, actual):
     # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
     if op in ("matches", "not matches"):
-        s_actual = _strip_invisible(str(actual)).lower()
+        # the value as written (the shell reading needs its capitals: "\\U" and "\\u" differ), then in small letters
+        written = _strip_invisible(str(actual))
+        s_actual = written.lower()
         patterns = [str(p).lower() for p in (expected if isinstance(expected, list) else [expected])]
 
         def fits(item):
@@ -784,8 +799,10 @@ def _value_matches(op, expected, actual):
                 return True
             # "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops quotes,
             # so a value it would change counts if it could name anything the block-list names (as in Rust)
-            if any(c in s_actual for c in "*?[{'\"\\") or any(_is_control(c) for c in s_actual):
-                forms = [f for v in [s_actual] + _same_path(s_actual) for f in _shell_forms(v)]
+            # (only for one shell word, like a path: text with spaces, JSON and "${name}" templates are left alone)
+            if (any(c in s_actual for c in "*?[{'\"\\") or any(_is_control(c) for c in s_actual)) and " " not in s_actual:
+                # read as the shell would from the value as written, then in small letters like the rules
+                forms = [f for v in _shell_forms(written) for f in [v.lower()] + _same_path(v.lower())]
                 return any(fits(f) or any(_patterns_overlap(f, p, "**" not in f) for p in patterns) for f in forms)
             return False
         return not all(allowed(i) for i in _value_items(s_actual))

@@ -59,7 +59,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      (shell braces, quotes and escapes, `[^`, deep %-codes, unnamed readers like `fetch`, `www.` in a path) and false
      alarms on code (`button.click()`, `git.link`); all fixed. A second review found 7 more (a crash on huge brace
      values, `{d..f}` ranges, `$'\x2e'` quotes, a `\` before a line break, 6 layers of %-codes, `../` folder hops,
-     more reader names, and code like `torch.nn.link`); all fixed. 438 of 445 stopped, 120 of 120 ordinary texts.
+     more reader names, and code like `torch.nn.link`); all fixed. A third review found 6 more (`$'\u002e'`, `/../`,
+     `../` with `::$DATA`, and false alarms on JSON, `${name}` templates and `{1..10}` in text); all fixed: the shell
+     reading now applies only to one word with no spaces, like a path. 442 of 449 stopped, 121 of 121 ordinary texts.
      The 7 left: 6 need the meaning check or native Yoruba speakers, and plain-text names ending .link, .co, .page
      or .blog stay unread because they look like code (see docs/SCOREBOARD.md). `$HOME` and `~` are not expanded,
      because the guard can't know whose home folder a tool will use: write rules with `*/.ssh/*`, not full paths.
