@@ -51,6 +51,10 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Dangerous commands (27 Dec): `protect: commands` blocks a tool call that would wipe or format a disk, delete `/`, `~`,
+     `C:\` or another top folder, start a fork bomb, run `chmod -R 777 /`, or run code fetched from the web (`curl | sh`).
+     It sees through `sudo`, quotes, full paths, argument lists, base64 and a command split over two arguments. 22 attacks,
+     all stopped; 10 ordinary commands (`rm -rf build/` and the like) pass. Rust engine only; plain Python refuses the rule.
    - Misspelt rules (27 Dec, Dozen's "fix it"): any line that isn't a rule, a `#` note or empty now stops startup in both engines,
      with the fix (`Never_do:`, `never do:`, `never-do:`, no colon, a space before the colon, `Default =`). Before, those
      lines were skipped, so with `default = allow` a tool meant to be blocked could run. 6 new red-team attacks, all stopped.
