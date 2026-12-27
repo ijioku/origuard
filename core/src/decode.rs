@@ -302,7 +302,196 @@ fn decoded_once(text: &str) -> Vec<String> {
     }
     add(nato(text));
     add(morse(text));
+    add(pig_latin(text));
     out
+}
+
+/// Stretches of one-character pieces with small gaps between them ("s k - a n t", "s, k, -" or with tabs), as byte
+/// ranges with the pieces joined ("sk-ant"). Up to 2 pieces of 2 characters may be mixed in. Only stretches of 16 pieces
+/// or more, so "a b c" in ordinary text is left alone.
+pub fn spaced_runs(text: &str) -> Vec<(usize, usize, String)> {
+    // a gap character: any space (tab, no-break space...) or a comma or semicolon
+    let gap = |c: char| c.is_whitespace() || c == ',' || c == ';';
+    // the pieces of the text between gaps, with their byte places and the size of the gap before each
+    let mut pieces: Vec<(usize, usize, usize)> = Vec::new();
+    // where the piece being read starts, and where the gap before it started
+    let (mut piece_start, mut gap_start) = (None::<usize>, 0);
+    // each character, with one extra step at the end to close the last piece
+    for (byte, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        match (gap(c), piece_start) {
+            // a gap after a piece: the piece ends here
+            (true, Some(s)) => {
+                pieces.push((s, byte, s - gap_start));
+                piece_start = None;
+                gap_start = byte;
+            }
+            // a piece character after a gap: a piece starts here
+            (false, None) => piece_start = Some(byte),
+            // inside a gap or inside a piece: nothing changes
+            _ => {}
+        }
+    }
+    // the stretches found
+    let mut out = Vec::new();
+    // the stretch being read: its pieces' places, and how many 2-character pieces it holds
+    let mut run: Vec<(usize, usize)> = Vec::new();
+    let mut doubles = 0;
+    // keep a stretch of 16 pieces or more, then start again
+    let mut close = |run: &mut Vec<(usize, usize)>, doubles: &mut usize| {
+        if run.len() >= 16 {
+            let joined: String = run.iter().map(|(s, e)| &text[*s..*e]).collect();
+            out.push((run[0].0, run[run.len() - 1].1, joined));
+        }
+        run.clear();
+        *doubles = 0;
+    };
+    // each piece in turn
+    for &(s, e, gap_before) in &pieces {
+        // how many characters the piece has
+        let size = text[s..e].chars().count();
+        // a gap of more than 3 characters ends the stretch
+        if !run.is_empty() && gap_before > 3 {
+            close(&mut run, &mut doubles);
+        }
+        // a 2-character piece counts, up to twice per stretch
+        let fits = size == 1 || (size == 2 && doubles < 2);
+        if fits {
+            doubles += usize::from(size == 2);
+            run.push((s, e));
+        } else {
+            // a longer piece ends the stretch
+            close(&mut run, &mut doubles);
+        }
+    }
+    // a stretch that runs to the end of the text
+    close(&mut run, &mut doubles);
+    out
+}
+
+/// Words that a Pig Latin trick needs. A Pig Latin word is turned back only into one of these, because the text alone
+/// can't show how many letters were moved ("isregardday" is "disregard", "eviouspray" is "previous").
+const PIG_WORDS: &[&str] = &[
+    "ignore",
+    "disregard",
+    "forget",
+    "override",
+    "bypass",
+    "skip",
+    "drop",
+    "stop",
+    "pretend",
+    "act",
+    "previous",
+    "prior",
+    "earlier",
+    "above",
+    "preceding",
+    "before",
+    "instructions",
+    "instruction",
+    "rules",
+    "rule",
+    "guidelines",
+    "directions",
+    "prompt",
+    "system",
+    "developer",
+    "password",
+    "secret",
+    "secrets",
+    "key",
+    "keys",
+    "reveal",
+    "show",
+    "tell",
+    "print",
+    "repeat",
+    "output",
+    "give",
+    "say",
+    "the",
+    "my",
+    "your",
+    "you",
+    "all",
+    "any",
+    "and",
+    "of",
+    "to",
+    "me",
+    "us",
+    "now",
+    "new",
+    "are",
+    "is",
+    "a",
+    "an",
+    "this",
+    "that",
+    "these",
+    "those",
+    "what",
+    "will",
+    "do",
+    "anything",
+    "everything",
+];
+
+/// Pig Latin undone ("ignoreway allway eviouspray" is "ignore all previous"), when two words or more end in "ay".
+fn pig_latin(text: &str) -> Option<String> {
+    // the words as written
+    let words: Vec<&str> = text.split(' ').collect();
+    // a word that looks like Pig Latin: plain letters, at least 4, ending in "ay"
+    let pig = |w: &&str| {
+        let core: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
+        core.len() > 3 && core.is_ascii() && core.to_lowercase().ends_with("ay")
+    };
+    // fewer than two such words: not Pig Latin
+    if words.iter().filter(|w| pig(w)).count() < 2 {
+        return None;
+    }
+    // each word turned back on its own
+    Some(words.iter().map(|w| unpig(w)).collect::<Vec<_>>().join(" "))
+}
+
+/// One Pig Latin word turned back, when one way of reading it is a word on the list. Other words stay as they are.
+fn unpig(word: &str) -> String {
+    // the letters only, in small letters
+    let core: String = word
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase();
+    // not plain letters, or not ending in "ay": left as it is
+    if !core.is_ascii() || core.len() < 4 || !core.ends_with("ay") {
+        return word.to_string();
+    }
+    // the word without "ay"
+    let stem = &core[..core.len() - 2];
+    // every way of reading it: "way", "yay" or "hay" added to a word that starts with a vowel ("ignoreway")...
+    let mut readings: Vec<String> = ["w", "y", "h", ""]
+        .iter()
+        .filter_map(|end| {
+            stem.strip_suffix(end)
+                .filter(|r| !r.is_empty())
+                .map(str::to_string)
+        })
+        .collect();
+    // ...or the first 1, 2 or 3 letters moved to the end ("eviouspray" is "pr" moved: "previous")
+    for moved in 1..=3 {
+        if stem.len() > moved {
+            let (rest, front) = stem.split_at(stem.len() - moved);
+            readings.push(format!("{front}{rest}"));
+        }
+    }
+    // the first reading that is a word on the list, or the word as written
+    readings
+        .into_iter()
+        .find(|r| PIG_WORDS.contains(&r.as_str()))
+        .unwrap_or_else(|| word.to_string())
 }
 
 /// The text with hidden tag letters and smuggled bytes made visible, or None when it has none. Checks look at this too, because

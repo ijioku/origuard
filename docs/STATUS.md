@@ -51,6 +51,12 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Weak spots closed (27 Dec, Dozen's ask): a banned phrase in a Caesar code (letters moved 1 to 25 places), a banned
+     phrase of 4+ words with one extra word inside (not a 'not' word), a key written with spaces, tabs or commas between its
+     letters, and Pig Latin. A Claude review found 5 more gaps in the first version; all fixed. 358 of 368 attacks stopped,
+     89 of 89 ordinary texts pass. Still open, and why: other words with the same meaning, other languages, stories as
+     wrappers and polite orders need the paid meaning check; three link, order and where cases are by design (see SCOREBOARD).
+     These are Rust-engine checks; the plain-Python backup has the older phrase check.
    - Orizen docs (27 Dec): the cheat sheet and study guide Dozen sent now match the engine: Rust does the enforcing, and
      they cover `protect:` (links, injection, commands, meaning), `format:`, allow-lists, typos stopping startup and the GUIDE
      words `instead:`, `memory:`, `save` and `search`. Every example in them loads under the strict parser.
