@@ -1115,6 +1115,28 @@ def _has_after(parts):
 
 
 # Read Orizen rule text and turn it into a Rules object (fails closed)
+# Every word a rules line may start with
+_KEYWORDS = ("never_do", "never_say", "do", "protect", "format", "when", "define", "instead", "memory", "test",
+             "default", "save", "search")
+
+
+# What's wrong with a line that isn't a rule, with the likely fix (same words as the Rust engine)
+def _not_a_rule(line):
+    # the first word as it would be if written right: small letters, "_" for spaces and dashes, no colon
+    head = line.split(":")[0]
+    fixed = "_".join(w for w in re.split(r"[ \-]", head.strip().lower()) if w)
+    # the same, but only the first word, for a line with no colon at all ("never_do send_money = block")
+    first = re.split(r"[\s:=]", line)[0].lower().replace("-", "_")
+    guess = next((w for w in (fixed, first) if w in _KEYWORDS), None)
+    shown = line[:60]
+    if guess == "default":
+        return f"'{shown}' isn't read: write it as default = allow, ask or block (small letters)"
+    if guess:
+        return f"'{shown}' isn't read: write it as {guess}: (small letters, '_' between words, ':' straight after)"
+    return (f"'{shown}' isn't a rule. Rules start with never_do:, never_say:, do:, protect:, format:, when: "
+            "or default =; a note needs # in front")
+
+
 def parse_rules(text, source="<rules>"):
     # start with an empty rule set
     rules = Rules()
@@ -1220,6 +1242,9 @@ def parse_rules(text, source="<rules>"):
             # name the bad keyword in the error
             word = line.split(":", 1)[0]
             errors.append(f"{source} line {number}: unknown keyword '{word}:' (did you mean never_do:, never_say: or when:?)")
+        # any other line is a mistake: a rule that isn't read must never be skipped quietly (same as the Rust engine)
+        else:
+            errors.append(f"{source} line {number}: {_not_a_rule(line)}")
     # refuse to start with broken rules, listing every mistake found
     if errors:
         raise ZenError("\n".join(errors))

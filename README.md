@@ -86,7 +86,7 @@ They never apply to tool arguments. `format:` needs the Rust engine.
 A tool's own rule beats a pattern rule (`never_do: delete_temp = allow` next to `delete_* = block`); among patterns, the strictest wins.
 With `default = allow`, a tool that has no rule but has a risky verb in its name (delete, pay, send, run, install and others) still asks first.
 Give it its own rule (`never_do: run_tests = allow`) to let it run.
-A typo such as `nevr_do:` stops startup and names the line.
+A typo such as `nevr_do:`, `Never_do:`, `never do:` or a missing `:` stops startup, names the line and says how to write it. Every line must be a rule, a `#` note or empty, so no rule is ever skipped quietly.
 `define:`, `do:` and `instead:` lines are allowed in the same file and are ignored by the guard: they are advice for the AI.
 Use `instead:` for "don't do X, do Y" advice, e.g. `instead: skip a part = write it in one line`. `never_do:` only takes allow, ask or block,
 so advice can never be mistaken for a lock (a `never_do:` line with anything else stops startup).

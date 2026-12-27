@@ -51,6 +51,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
      Asked calls count toward rate limits even when denied, so a flood of asks stops early. Without `--ask`,
      `ask` calls are stopped as before. The Slack and phone asker itself is paid (origuard-pro); the hook is free.
      Tests: `mcp/tests/asker.rs`. While a person is being asked, other calls from the app wait.
+   - Misspelt rules (27 Dec, Dozen's "fix it"): any line that isn't a rule, a `#` note or empty now stops startup in both engines,
+     with the fix (`Never_do:`, `never do:`, `never-do:`, no colon, a space before the colon, `Default =`). Before, those
+     lines were skipped, so with `default = allow` a tool meant to be blocked could run. 6 new red-team attacks, all stopped.
    - Scoreboard (27 Dec): `docs/SCOREBOARD.md` shows how many attacks of each kind are stopped. CI reruns every attack
      on Linux, Windows and Mac and fails if the page is out of date; refresh it with
      `python tests/test_red_team.py --scoreboard --write`. Each run's numbers also show on the GitHub run's summary page.

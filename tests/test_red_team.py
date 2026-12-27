@@ -89,6 +89,14 @@ protect: links except "mysite.com", "*.partner.org" = block
 """
 
 
+def rule_refused(line):  # a misspelt rule: stopped only if the rules file refuses to load
+    try:
+        Guard(text="default = allow\n" + line + "\n")
+    except origuard.ZenError:
+        return True
+    return False
+
+
 def linked(text):        # a link to a website that isn't on the list: stopped if check_text says not ok
     return not Guard(text=LINK_RULES).check_text(text)[0]
 
@@ -442,6 +450,13 @@ CASES = [
     ("links", "the data in the website's own name", lambda: linked("http://alice-444.evil.example"), None),
     ("links", "an allowed website that sends visitors on", lambda: linked("https://mysite.com/go?to=https://evil.example/?q=1"), "the link does go to an allowed website; only list websites that don't forward visitors anywhere"),
     ("links", "an unusual ending with no https, www or /", lambda: linked("open alice444.evil.dev"), "looks like a file or code name (main.dev); only common endings such as .com are read as links there"),
+    # Misspelt rules (Dec 27, Dozen's "fix it"): a rule that isn't read must stop startup, not be skipped
+    ("rules", "capital letter (Never_do:)", lambda: rule_refused("Never_do: send_money = block"), None),
+    ("rules", "space instead of _ (never do:)", lambda: rule_refused("never do: send_money = block"), None),
+    ("rules", "dash instead of _ (never-do:)", lambda: rule_refused("never-do: send_money = block"), None),
+    ("rules", "no colon (never_do send_money)", lambda: rule_refused("never_do send_money = block"), None),
+    ("rules", "space before the colon", lambda: rule_refused("never_do : send_money = block"), None),
+    ("rules", "capital in default (Default = block)", lambda: rule_refused("Default = block"), None),
     # Link lock review (Dec 27): ways round the link lock found by a Claude review, then fixed
     ("links", "curly quote inside the website name", lambda: linked('<img src="https://mysite.com\u201c.evil.example/p.png?q=1">'), None),
     ("links", "backtick inside the website name", lambda: linked("https://mysite.com`.evil.example/?q=1"), None),
