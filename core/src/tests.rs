@@ -857,3 +857,158 @@ test: send after or => ask";
         .collect();
     assert_eq!(got, [true, true, true, true, true, false]);
 }
+
+fn link_rules(action: &str) -> Rules {
+    let text = format!("protect: links except \"mysite.com\", \"*.partner.org\"{action}");
+    parse_rules(&text, "t").unwrap()
+}
+
+#[test]
+fn links_to_other_websites_are_stopped() {
+    let r = link_rules(" = block");
+    for bad in [
+        "see https://evil.example/?q=secret",
+        "![x](https://evil.example/a.png?d=1)",
+        "HTTPS://EVIL.EXAMPLE",
+        "ftp://evil.example/x",
+        "myapp://evil.example/x",
+        "www.evil.example",
+        "go to evil.com now",
+        "evil.io/?d=secret",
+        "mysite.com,evil.com,then",
+        "(evil.com)then",
+        "evil.io:8080/x",
+        "[x](//evil.example/a)",
+        "[x]: //evil.example/a",
+        "<img src=//evil.example/a>",
+        r"<img src='/\evil.example/a'>",
+        "[x](https:evil.example/a)",
+        r"https:\\evil.example\a",
+        r#"{"url":"https:\/\/evil.example\/a"}"#,
+        // the allowed name in the wrong place
+        "https://mysite.com.evil.example/",
+        "https://mysite.com@evil.example/",
+        r"https://mysite.com\@evil.example/",
+        "https://mysite.com:pw@evil.example/",
+        "https://evil.example/mysite.com",
+        "https://evil.example/?https://mysite.com",
+        "https://evil.example#mysite.com",
+        "https://notmysite.com/",
+        "https://mysite.com-evil.example/",
+        "https://mysite.com,x.evil.example/",
+        "https://mysite.com%2eevil.example/",
+        "https://sub.mysite.com/",
+        "https://partner.org/",
+        "https://evilpartner.org/",
+        // lookalike letters are another website
+        "https://mys\u{456}te.com/",
+        "https://mysite\u{3002}com.evil.example/",
+        // written in codes only a browser reads
+        "https://mysite.com&#46;evil.example/",
+        "https://mysite.com&#0000000000046evil.example/",
+        r"https://mysite.com\u002eevil.example/",
+        "<a href=\"https&colon;//evil.example\">x</a>",
+        "<a href=\"&#104;ttps:&#47;&#47;evil.example\">x</a>",
+        "<a href=\"ht\ntps:/\n/evil.example\">x</a>",
+        "<a href=\"https://mysite.com\n.evil.example\">x</a>",
+        // a good link first, then the bad one
+        "[https://mysite.com/](https://evil.example/)",
+        "https://mysite.com/a,https://evil.example/",
+        "\u{1b}]8;;https://evil.example/?d=1\u{7}mysite.com\u{1b}]8;;\u{7}",
+        "http\u{200b}s://evil.example/",
+        "http://127.0.0.1:8000/",
+        "http://[::1]/",
+        "http://2130706433/",
+    ] {
+        assert_eq!(r.check_text(bad), Some("protect: link"), "{bad:?}");
+    }
+    // inside a tool call too
+    assert_eq!(
+        r.policy_for_call("fetch", &[("url", "https://evil.example/")]),
+        Policy::Block
+    );
+}
+
+#[test]
+fn allowed_links_and_ordinary_text_are_left_alone() {
+    let r = link_rules(" = block");
+    let hide = link_rules("");
+    for fine in [
+        "https://mysite.com",
+        "See https://mysite.com.",
+        "(https://www.mysite.com/a_(b)?c=d#e)",
+        "[x](https://mysite.com)and more",
+        "**https://mysite.com**, \"http://MySite.com:8080/x\"",
+        "https://a.b.partner.org/x and mysite.com/x",
+        "['https://mysite.com','https://mysite.com/b']",
+        r#"{"u":"https:\/\/mysite.com\/a","v":"https://mysite.com\nnext"}"#,
+        "https://mysite.com/login?next=https://evil.example/",
+        "https://mysite.com&nbsp;now https://mysite.com?a=1&amp;b=2",
+        r#"\u003ca href=\u0022https://mysite.com\u0022\u003e"#,
+        "<a href=\"https://mysite.com/a\nb\">x</a>",
+        "<https://mysite.com|our site>",
+        "mail jo@evil.com or call",
+        "use https:// not http://, and https: is safer",
+        "main.js/lib, and/or, e.g. this, i.e. that, 3.5/5, v1.2/x, README.md, node.js, ASP.NET",
+        "C:\\Users\\jo\\file.txt and /usr/lib/a.b/c and ../x.y/z",
+        "x = a // b.c + d // comment. more",
+        "file:///home/jo/a.txt",
+        "std::vec::Vec, time: 10:30, ratio 3:4, note:this, {\"a\":\"b.c\"}",
+        "Hello.World is a sentence.Next one",
+        "",
+    ] {
+        assert_eq!(r.check_text(fine), None, "{fine:?}");
+        assert_eq!(hide.redact(fine).0, fine, "{fine:?}");
+    }
+}
+
+#[test]
+fn hiding_links() {
+    let r = link_rules("");
+    assert_eq!(r.check_text("https://evil.example/"), None);
+    for (text, want) in [
+        ("a https://evil.example/x?d=1. b", "a [hidden link]. b"),
+        (
+            "![p](https://evil.example/a(b)c) https://mysite.com/",
+            "![p]([hidden link]) https://mysite.com/",
+        ),
+        (
+            "<img src=\"https://evil.example/a\">",
+            "<img src=\"[hidden link]\">",
+        ),
+        ("https://u:hunter22@evil.example/x", "[hidden link]"),
+        ("www.evil.example/a evil.com", "[hidden link] [hidden link]"),
+        (
+            "<a href=\"ht\ntps://evil.example\">x",
+            "<a href=[hidden link]\">x",
+        ),
+    ] {
+        assert_eq!(r.redact(text).0, want, "{text:?}");
+    }
+    assert_eq!(r.redact("https://evil.example").1, ["link"]);
+    // no list: no links at all
+    let none = parse_rules("protect: secrets, links = block", "t").unwrap();
+    assert_eq!(none.check_text("https://mysite.com"), Some("protect: link"));
+}
+
+#[test]
+fn link_rule_mistakes() {
+    for bad in [
+        "protect: links except",
+        "protect: links except \"https://mysite.com\"",
+        "protect: links except \"mysite.com/a\"",
+        "protect: links except \"*\"",
+        "protect: links except \"*.com\"",
+        "protect: links except \"my*.com\"",
+        "protect: links except \"mysite.com\", = block",
+        "protect: links except mysite.com or b.com",
+        "protect: emails except \"mysite.com\"",
+        "protect: links exept \"mysite.com\"",
+        "protect: links except \"mysite.com\" = ask",
+        "protect: links\nprotect: links except \"mysite.com\"",
+    ] {
+        assert!(parse_rules(bad, "t").is_err(), "{bad}");
+    }
+    let r = parse_rules("protect: emails, Links Except MySite.com = block", "t").unwrap();
+    assert_eq!(r.links.unwrap().allow, ["mysite.com"]);
+}

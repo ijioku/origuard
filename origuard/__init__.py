@@ -72,6 +72,8 @@ class Rules:
         # order rules ("send_email after read_web"), each one is (tool, tools that switch it on, None or
         # (arg, op, value), policy); needs the Rust engine
         self.after = []
+        # protect: links, as (websites that are allowed, "redact" or "block"), or None; needs the Rust engine
+        self.links = None
         # protect: injection; needs the Rust engine
         self.check_injection = False
         # protect: meaning: "" (off), "block" or "ask"; needs a meaning checker (origuard-pro)
@@ -1308,7 +1310,7 @@ if _native is not None:
     def parse_rules(text, source="<rules>"):
         # Rust lists every mistake; turn them into the usual ZenError
         try:
-            tools, conditions, default, never_say, when, hide, limits, injection, formats, meaning, after = _native.parse_rules(str(text), str(source))
+            tools, conditions, default, never_say, when, hide, limits, injection, formats, meaning, after, links = _native.parse_rules(str(text), str(source))
         except ValueError as e:
             raise ZenError(str(e)) from None
         # fill a normal Rules object so apps that read guard.rules see no change
@@ -1319,6 +1321,7 @@ if _native is not None:
         rules.hide = [tuple(h) for h in hide]
         rules.limits = [tuple(x) for x in limits]
         rules.after = [tuple(x) for x in after]
+        rules.links = links
         rules.check_injection = injection
         rules.formats = list(formats)
         rules.meaning = meaning
