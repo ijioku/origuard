@@ -140,6 +140,29 @@ impl Engine {
         self.engine.decide(tool, args.as_deref()).as_str()
     }
 
+    /// The systems a `protect: scope` line lists, as written, or None when there is no scope.
+    fn scope_list(&self) -> Option<Vec<String>> {
+        // the scope from the parsed rules, if the rules have one
+        let scope = self.engine.rules.scope.as_ref()?;
+        // a copy of its entries, as the rule wrote them
+        Some(scope.listed().to_vec())
+    }
+
+    /// True if a call's (name, str(value)) arguments name a system outside the scope (False with no scope).
+    fn outside_scope(&self, args: Vec<(String, String)>) -> bool {
+        // with no scope nothing is outside; otherwise every argument is read with its name
+        match self.engine.rules.scope.as_ref() {
+            Some(scope) => scope.outside_call(&args),
+            None => false,
+        }
+    }
+
+    /// True if the scope alone is why this call is blocked (the other rules would let it through).
+    fn scope_is_reason(&self, tool: &str, args: Vec<(String, String)>) -> bool {
+        // asked of the parsed rules; it never changes a decision, only the message the agent sees
+        self.engine.rules.scope_is_reason(tool, &args)
+    }
+
     /// Count one use of a tool, for rate limits and order rules (call it just before the tool runs).
     fn record(&self, tool: &str) {
         self.engine.record(tool)

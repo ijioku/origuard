@@ -66,6 +66,9 @@ options), IPv4 ranges and lists, IPv6, and the odd forms browsers and tools acce
 `[.]`, %-codes, base64). An address that tools could read in more than one way counts as outside. In an argument named
 like `url` or `host`, every name is a host; elsewhere a name counts when it has a website ending, a path or a port.
 The scope only narrows what an agent may touch: it adds no attack abilities, and it can't be loosened with `= ask`.
+With `audit_log=`, each log line also names the scope the call was checked against and says `"scope_check": "inside"`
+or `"outside"`; the argument values are still never written down. A blocked call tells the agent it named a system
+outside the testing scope, so it knows to stay on the listed systems.
 It is designed to reduce risk: a host name can point somewhere else than its name says (DNS), and a plain word can be
 a host on a company network, which no text check can see.
 

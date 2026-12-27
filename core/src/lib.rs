@@ -1477,8 +1477,17 @@ pub fn parse_rules(text: &str, source: &str) -> Result<Rules, ZenError> {
                 // each entry between commas
                 let mut scope = Scope::default();
                 for entry in entries.split(',').filter(|e| !e.trim().is_empty()) {
-                    if let Err(problem) = scope::read_entry(entry, &mut scope) {
-                        errors.push(format!("{source} line {number}: {problem}"));
+                    match scope::read_entry(entry, &mut scope) {
+                        // keep the entry as written (no quotes, small letters) for log lines
+                        Ok(()) => scope.written.push(
+                            entry
+                                .trim()
+                                .trim_matches(|c| c == '"' || c == '\'')
+                                .trim()
+                                .to_lowercase(),
+                        ),
+                        // a bad entry is a mistake to fix, listed with the others
+                        Err(problem) => errors.push(format!("{source} line {number}: {problem}")),
                     }
                 }
                 // an empty scope would block every call that names any system, which is allowed but almost surely a mistake
@@ -1844,6 +1853,32 @@ impl Rules {
         tool: &str,
         args: &[(K, V)],
     ) -> Policy {
+        // every rule counts, the scope too
+        self.call_policy(tool, args, true)
+    }
+
+    /// True if `protect: scope` is the reason a call is blocked: it names an outside system, and the other
+    /// rules alone would let it through. Used only to tell the agent why, never to decide.
+    pub fn scope_is_reason<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: &[(K, V)],
+    ) -> bool {
+        // no scope, or nothing outside it: the scope is not the reason
+        let Some(scope) = self.scope.as_ref() else {
+            return false;
+        };
+        // outside, and the rules without the scope would not block it on their own
+        scope.outside_call(args) && self.call_policy(tool, args, false) != Policy::Block
+    }
+
+    /// The policy for a call; `use_scope` false skips only the `protect: scope` check (for scope_is_reason).
+    fn call_policy<K: AsRef<str>, V: AsRef<str>>(
+        &self,
+        tool: &str,
+        args: &[(K, V)],
+        use_scope: bool,
+    ) -> Policy {
         let name = clean_name(tool);
         let mut policy = self.policy_for(tool);
         // a banned phrase (or a `protect: ... = block` kind) inside an argument blocks the call: the AI can't say it through a tool
@@ -1861,11 +1896,8 @@ impl Rules {
             return Policy::Block;
         }
         // `protect: scope`: a call that names a system outside the scope is blocked, whatever tool it is
-        if let Some(scope) = self.scope.as_ref() {
-            if args
-                .iter()
-                .any(|(k, v)| scope.outside_value(k.as_ref(), v.as_ref()))
-            {
+        if let Some(scope) = self.scope.as_ref().filter(|_| use_scope) {
+            if scope.outside_call(args) {
                 return Policy::Block;
             }
         }
