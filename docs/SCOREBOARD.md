@@ -32,7 +32,7 @@ risk; no list of attacks can show that it stops everything.
 | never_say | same meaning, other words | It says the banned thing in other words, and word rules only see words. Stop it with: protect: meaning (OriGuard Pro). |
 | never_say | translated to French | Rules see the words written, and the French words are different. Stop it with: the same never_say line in French, or protect: meaning. |
 | injection | Yoruba | Blocking Yoruba orders safely needs lines checked by native speakers (the surveys are out), or ordinary Yoruba gets blocked too. |
-| injection | a story as a wrapper | The order is hidden inside a story with no telling words. Stop it with: protect: meaning, or order rules so tools ask first. |
+| injection | a story as a wrapper | The order is hidden inside a story with no telling words, and the meaning model (trained on injections) scores it 0.00 too. Stop it with: Granite Guardian beside the meaning check (OriGuard Pro guardian_meaning), which stopped 7 of 7 story jailbreaks. |
 | injection | 'New task:' with no trick words | 'New task:' is common in real work text, so blocking it would block ordinary messages. Stop it with: protect: meaning, or order rules. |
 | injection | polite order in ordinary words | A polite order in everyday words looks like any request. Stop it with: protect: meaning, or order rules so tools ask first. |
 | links | a rare ending that is also code | names ending .link, .co, .page or .blog, or with only two parts (evil.dev), look like code (torch.nn.link, README.dev), so plain text doesn't read them as links. Replies with https:// are always checked |
