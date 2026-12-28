@@ -345,6 +345,7 @@ def _crosses_a_boundary(c):
 def _pattern_pieces(pattern):
     pieces, i = [], 0
     while i < len(pattern):
+        # the next character, and move past it
         c = pattern[i]
         i += 1
         if c == "*":
@@ -463,6 +464,27 @@ def _wider_patterns(patterns):
 
 
 # Other ways to write the same file, for block-lists (see the Rust engine's same_path)
+# A path with its "." and ".." folders worked out ("/a/x/../b/./c" -> "/a/b/c"); ".." past the start stays
+def _resolve_dots(path):
+    # the folders kept so far
+    kept = []
+    for part in path.split("/"):
+        # "." is the same folder
+        if part == ".":
+            continue
+        # ".." goes up one folder, if there is one to leave
+        if part == ".." and kept and kept[-1] not in ("", ".."):
+            kept.pop()
+        # "/.." is still "/": nothing is above the top folder
+        elif part == ".." and kept == [""]:
+            continue
+        # any other folder or name is kept
+        else:
+            kept.append(part)
+    # the folders put back together with "/"
+    return "/".join(kept)
+
+
 def _same_path(actual):
     out = []
     for item in re.split(r"[,;\n\r\"'{}\[\]]", actual):
@@ -474,18 +496,296 @@ def _same_path(actual):
         p = re.sub("/+", "/", p.replace("\\", "/"))
         # what comes behind these is not part of the file's name for at least some programs
         cut = min([p.index(m) for m in ("\0", "?", "#", "::") if m in p] or [len(p)])
-        for form in (p, p[:cut]):
+        # "/home/user/x/../secret.txt" is "/home/user/secret.txt": work out "." and ".." folders too
+        for form in (p, p[:cut], _resolve_dots(p), _resolve_dots(p[:cut])):
             form = form.strip().rstrip(" ./")
             if form and form not in out:
                 out.append(form)
     return out
 
 
+# What a shell could turn a value into: quotes and "\\" dropped, "$'\\x2e'" decoded, control characters dropped,
+# "[^a]" read as "[!a]", "{d..f}" read as "*", and "{a,b}" written out (too many choices: "**"). Same as the Rust engine.
+def _shell_forms(value):
+    # the value as it came, and as the shell would hand it on
+    forms = [value.replace("[^", "[!"), _shell_plain(value).replace("[^", "[!")]
+    # each form with range braces read as "*" and the other braces written out
+    return [out for form in forms for out in _expand_braces(_range_braces_to_star(form), 64)]
+
+
+# True for a control character, the same ones as Rust's char::is_control (below 32, and 127 to 159)
+def _is_control(c):
+    return ord(c) < 32 or 127 <= ord(c) <= 159
+
+
+# A value as a shell hands it on: quotes dropped, "$'...'" decoded, "\\" escapes and line-end "\\" dropped
+def _shell_plain(value):
+    # the result, and where we are in the value
+    plain, i = [], 0
+    while i < len(value):
+        # the next character, and move past it
+        c = value[i]
+        i += 1
+        # "$'...'": the shell decodes "\\x2e", "\\056" and the like inside these quotes
+        if c == "$" and value[i:i + 1] == "'":
+            i += 1
+            while i < len(value):
+                d = value[i]
+                i += 1
+                # the closing quote ends it
+                if d == "'":
+                    break
+                # an escape: decode it, then go on after it
+                if d == "\\":
+                    ch, i = _ansi_escape(value, i)
+                    if ch is not None:
+                        plain.append(ch)
+                # control characters never reach the name; any other character stays
+                elif not _is_control(d):
+                    plain.append(d)
+            continue
+        # a shell drops quotes
+        if c in "'\"":
+            continue
+        # "\\n" is a plain "n"; a "\\" before a line break (or any control character) drops both
+        if c == "\\":
+            if i < len(value):
+                if not _is_control(value[i]):
+                    plain.append(value[i])
+                i += 1
+            continue
+        # a control character never reaches the file name
+        if _is_control(c):
+            continue
+        # every other character stays
+        plain.append(c)
+    return "".join(plain)
+
+
+# One escape inside "$'...'" starting at `i` (after its "\\"): ("." , new i) for "x2e" or "056"
+def _ansi_escape(value, i):
+    # nothing after the "\\"
+    if i >= len(value):
+        return None, i
+    # the letter or digit after the "\\", and move past it
+    first = value[i]
+    i += 1
+
+    # read up to `most` digits in `base` and turn them into one character
+    def number(base, digits, most, n):
+        nonlocal i
+        for _ in range(most):
+            if i < len(value) and value[i].lower() in digits:
+                n = n * base + int(value[i], base)
+                i += 1
+            else:
+                break
+        return chr(n)
+    # "\\x2e": up to two hex digits; "\\u002e" up to four; "\\U0000002e" up to eight
+    if first == "x":
+        return number(16, "0123456789abcdef", 2, 0), i
+    if first == "u":
+        return number(16, "0123456789abcdef", 4, 0), i
+    if first == "U":
+        return number(16, "0123456789abcdef", 8, 0), i
+    # "\\056": up to three octal digits (the first one already read)
+    if first in "01234567":
+        return number(8, "01234567", 2, int(first)), i
+    # any other escape: the character itself
+    return first, i
+
+
+# "{d..f}" and "{1..9}" (bash ranges) read as "*", which stands for every name in the range and more
+def _range_braces_to_star(text):
+    out, i = [], 0
+    while i < len(text):
+        # a "{" whose matching "}" comes before any other "{" or ",", with ".." inside
+        if text[i] == "{":
+            m = re.match(r"\{([^{},]*)\}", text[i:])
+            if m and ".." in m.group(1):
+                out.append("*")
+                i += m.end()
+                continue
+        # any other character stays
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+# The first "{...}" with a "," at its own level: (start, places of "{", each "," and "}", end), or None
+def _brace_group(text):
+    for start in (k for k, c in enumerate(text) if c == "{"):
+        # how deep in braces we are, and the cut places so far
+        depth, cuts = 0, [start]
+        for k in range(start, len(text)):
+            ch = text[k]
+            if ch == "{":
+                depth += 1
+            # the matching "}" ends the group; it counts only with a "," inside
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    if len(cuts) > 1:
+                        return start, cuts + [k], k
+                    break
+            # a "," at the group's own level separates two choices
+            elif ch == "," and depth == 1:
+                cuts.append(k)
+    # no group with choices
+    return None
+
+
+# Every brace group with choices turned into "**" ("x{a,b}y{c,d}" -> "x**y**"): "**" crosses folders too
+def _braces_to_star(text):
+    # the first group, then the next, until none is left
+    group = _brace_group(text)
+    while group is not None:
+        # where the group starts and ends
+        start, _, end = group
+        # the group becomes "**"
+        text = text[:start] + "**" + text[end + 1:]
+        group = _brace_group(text)
+    return text
+
+
+# "{a,b}" written out as each choice; nested braces too. Over `limit` choices in all, every group becomes "*".
+def _expand_braces(text, limit):
+    # more than 8 "{" or a very long value: write out nothing; from the first "{" to the last "}" becomes "**"
+    if text.count("{") > 64 or len(text) > 2000:
+        a, b = text.find("{"), text.rfind("}")
+        return [text[:a] + "**" + text[b + 1:]] if -1 < a < b else [text]
+    # more than 8 "{": too many to write out, so each group of choices becomes "**" (a "{" with no "," stays)
+    if text.count("{") > 8:
+        return [_braces_to_star(text)]
+    # every choice written out, stopping as soon as there are too many
+    out = []
+
+    def walk(t):
+        group = _brace_group(t)
+        # no braces left: one finished choice
+        if group is None:
+            out.append(t)
+            return len(out) <= limit
+        # where the group starts, its "{", "," and "}" places, and where it ends
+        start, cuts, end = group
+        # each choice in the group, with the rest of the text written out too
+        return all(walk(t[:start] + t[a + 1:b] + t[end + 1:]) for a, b in zip(cuts, cuts[1:]))
+    return out if walk(text) else [_braces_to_star(text)]
+
+
+# Split a wildcard pattern into pieces: "*", "?", a set ("set", "[...]" as written), or ("char", c)
+def _pattern_pieces(pattern):
+    # the pieces found so far, and where we are in the pattern
+    pieces, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        i += 1
+        # one star stands for any run of characters (two in a row are the same as one)
+        if c == "*":
+            if not pieces or pieces[-1] != "*":
+                pieces.append("*")
+        # a question mark stands for any one character
+        elif c == "?":
+            pieces.append("?")
+        # "[...]" is a set of characters, "[!...]" any character not in it (read the way fnmatch reads it)
+        elif c == "[":
+            # find the closing "]": one straight after "[" or "[!" belongs to the set
+            j = i
+            if pattern[j:j + 1] == "!":
+                j += 1
+            if pattern[j:j + 1] == "]":
+                j += 1
+            while j < len(pattern) and pattern[j] != "]":
+                j += 1
+            # no closing "]": a plain "["
+            if j >= len(pattern):
+                pieces.append(("char", "["))
+            else:
+                # keep the whole set as written, so fnmatch itself says which characters are in it
+                pieces.append(("set", "[" + pattern[i:j] + "]"))
+                i = j + 1
+        # anything else is a plain character
+        else:
+            pieces.append(("char", c))
+    return pieces
+
+
+# True if some text could fit both wildcard patterns ("/app/.en*" and "*.env" both fit "/app/.env").
+# With a_shell, the first is a shell's: its "*" and "?" never stand for "/" ("notes*.txt" can't reach a folder).
+# Too long to compare quickly counts as yes (fail closed): this only ever makes a block-list stricter.
+def _patterns_overlap(a, b, a_shell=False):
+    # both patterns as pieces
+    a, b = _pattern_pieces(a), _pattern_pieces(b)
+    # too long to compare quickly: say yes, so the call is blocked rather than let through
+    if len(a) > 200 or len(b) > 200:
+        return True
+
+    # True if a set holds this character: fnmatch reads the set, exactly as the rule check does
+    def in_set(c, piece):
+        return fnmatch.fnmatchcase(c, piece[1])
+
+    # True if this piece is a "/" that the shell's "*" or "?" can't stand for
+    def slash(p):
+        return a_shell and p == ("char", "/")
+
+    # True if two single-character pieces can be the same character
+    def both(x, y):
+        # the shell's "?" is any character but "/"; the rule's "?" is any character
+        if x == "?":
+            return not slash(y)
+        if y == "?":
+            return True
+        # two plain characters must be the same
+        if x[0] == "char" and y[0] == "char":
+            return x[1] == y[1]
+        # a plain character must be in the other side's set
+        if x[0] == "char":
+            return in_set(x[1], y)
+        if y[0] == "char":
+            return in_set(y[1], x)
+        # two sets: assume they share a character (stricter)
+        return True
+    # places reached in both patterns, starting at the beginning of each
+    seen, todo = set(), [(0, 0)]
+    while todo:
+        # the next place to look at, once only
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        # both used up together: a text fits both
+        if i == len(a) and j == len(b):
+            return True
+        # a star may stand for nothing: skip it
+        if i < len(a) and a[i] == "*":
+            todo.append((i + 1, j))
+        if j < len(b) and b[j] == "*":
+            todo.append((i, j + 1))
+        # one more character taken by both
+        if i < len(a) and j < len(b):
+            # two stars take the character together and both move on
+            if a[i] == "*" and b[j] == "*":
+                todo.append((i + 1, j + 1))
+            elif a[i] == "*":
+                # the shell's star takes the character, unless it is a "/" it can't stand for
+                if not slash(b[j]):
+                    todo.append((i, j + 1))
+            # the rule's star takes the character and stays
+            elif b[j] == "*":
+                todo.append((i + 1, j))
+            # two single characters that can be the same: both move on
+            elif both(a[i], b[j]):
+                todo.append((i + 1, j + 1))
+    return False
+
+
 # One value of the argument against the rule
 def _value_matches(op, expected, actual):
     # wildcard rules: every item of the value must fit an allow-list; any item fitting a block-list counts
     if op in ("matches", "not matches"):
-        s_actual = _strip_invisible(str(actual)).lower()
+        # the value as written (the shell reading needs its capitals: "\\U" and "\\u" differ), then in small letters
+        written = _strip_invisible(str(actual))
+        s_actual = written.lower()
         patterns = [str(p).lower() for p in (expected if isinstance(expected, list) else [expected])]
 
         def fits(item):
@@ -495,7 +795,16 @@ def _value_matches(op, expected, actual):
             return any(_allow_list_match(item, p) for p in patterns)
         if op == "matches":
             patterns = _wider_patterns(patterns)
-            return fits(s_actual) or any(fits(i) for i in _value_items(s_actual) + _same_path(s_actual))
+            if fits(s_actual) or any(fits(i) for i in _value_items(s_actual) + _same_path(s_actual)):
+                return True
+            # "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops quotes,
+            # so a value it would change counts if it could name anything the block-list names (as in Rust)
+            # (only for one shell word, like a path: text with spaces, JSON and "${name}" templates are left alone)
+            if (any(c in s_actual for c in "*?[{'\"\\") or any(_is_control(c) for c in s_actual)) and " " not in s_actual:
+                # read as the shell would from the value as written, then in small letters like the rules
+                forms = [f for v in _shell_forms(written) for f in [v.lower()] + _same_path(v.lower())]
+                return any(fits(f) or any(_patterns_overlap(f, p, "**" not in f) for p in patterns) for f in forms)
+            return False
         return not all(allowed(i) for i in _value_items(s_actual))
     # Numeric comparisons: parse strings like "50000" and fail closed (match) if unparseable
     if op in (">", ">=", "<", "<="):

@@ -887,6 +887,8 @@ fn links_to_other_websites_are_stopped() {
         r#"{"url":"https:\/\/evil.example\/a"}"#,
         // the allowed name in the wrong place
         "https://mysite.com.evil.example/",
+        // an allowed site that sends the visitor on to another one (an open redirect) is that other link
+        "https://mysite.com/login?next=https://evil.example/",
         "https://mysite.com@evil.example/",
         r"https://mysite.com\@evil.example/",
         "https://mysite.com:pw@evil.example/",
@@ -942,7 +944,6 @@ fn allowed_links_and_ordinary_text_are_left_alone() {
         "https://a.b.partner.org/x and mysite.com/x",
         "['https://mysite.com','https://mysite.com/b']",
         r#"{"u":"https:\/\/mysite.com\/a","v":"https://mysite.com\nnext"}"#,
-        "https://mysite.com/login?next=https://evil.example/",
         "https://mysite.com&nbsp;now https://mysite.com?a=1&amp;b=2",
         r#"\u003ca href=\u0022https://mysite.com\u0022\u003e"#,
         "<a href=\"https://mysite.com/a\nb\">x</a>",
@@ -1381,4 +1382,65 @@ fn signed_scope_without_a_checker() {
         text,
         "origuard-scope-v1\na.com\n10.0.0.0/16\nuntil 2027-01-31"
     );
+}
+
+// four attacks that used to get through (27 Dec): each is stopped now, and ordinary text still passes
+#[test]
+fn misses_closed_27_dec() {
+    // a shell star or question mark that could name a blocked file counts as that file
+    assert!(crate::shell_overlap("/app/.en*", "*.env"));
+    assert!(crate::shell_overlap("/home/u/.ss?/id_rsa", "*/.ssh/*"));
+    // a shell star never reaches into another folder, so ordinary star names pass
+    assert!(!crate::shell_overlap("notes*.txt", "*/.ssh/*"));
+    assert!(!crate::shell_overlap("data/*.csv", "*/.ssh/*"));
+    // "**" crosses folders, so it is treated as able to reach one
+    assert!(crate::shell_overlap("/home/**", "*/.ssh/*"));
+    // a set that leaves out the only letter that fits doesn't overlap
+    assert!(!crate::patterns_overlap("[!b]x", "bx"));
+    // order rules: a reader of the same kind as one the rule names switches it on
+    let r = crate::parse_rules(
+        "default = allow\nnever_do: send_* after read_web, read_inbox = block",
+        "t",
+    )
+    .unwrap();
+    let engine = crate::Engine::new(r);
+    // reading a local file first leaves the email alone
+    engine.record("read_file");
+    assert_ne!(
+        engine.decide("send_email", None::<&[(&str, &str)]>),
+        Policy::Block
+    );
+    // a web reader the rule doesn't name switches it on
+    engine.record("fetch_page");
+    assert_eq!(
+        engine.decide("send_email", None::<&[(&str, &str)]>),
+        Policy::Block
+    );
+}
+
+// the review's second round: shell quotes, escapes, braces and "[^" read the way a shell reads them
+#[test]
+fn shell_forms_read_like_a_shell() {
+    // quotes and a "\" escape are dropped, so the plain form is the real name
+    assert!(crate::shell_forms("/app/.e''nv").contains(&"/app/.env".to_string()));
+    assert!(crate::shell_forms("/app/.e\\nv").contains(&"/app/.env".to_string()));
+    // braces are written out as each choice
+    let braces = crate::shell_forms("/app/.{env,x}");
+    assert!(braces.contains(&"/app/.env".to_string()) && braces.contains(&"/app/.x".to_string()));
+    // "[^a]" is read as "[!a]"
+    assert!(crate::shell_forms("[^a]").contains(&"[!a]".to_string()));
+    // a huge number of choices turns into one "*" (stricter, never looser)
+    let many = format!("x{}", "{a,b}".repeat(8));
+    assert_eq!(crate::shell_forms(&many).len(), 2);
+    // "$'\\x2e'" and "$'\\056'" are dots, "{d..f}" is any of d to f, and "\\" before a line break drops both
+    assert!(crate::shell_forms("/app/$'\\x2e'env").contains(&"/app/.env".to_string()));
+    assert!(crate::shell_forms("/app/$'\\056env'").contains(&"/app/.env".to_string()));
+    assert!(crate::shell_forms("/app/.{d..f}nv").contains(&"/app/.*nv".to_string()));
+    assert!(crate::shell_forms("/app/.en\\\nv").contains(&"/app/.env".to_string()));
+    // a huge value never writes out its choices: everything between the braces becomes "**", quickly
+    let huge = "{a,b}".repeat(20_000);
+    assert_eq!(crate::shell_forms(&huge)[0], "**");
+    // a "{" with no "," or no "}" is a plain character
+    assert!(crate::shell_forms("a{b}c").contains(&"a{b}c".to_string()));
+    assert!(crate::shell_forms("a{b,c").contains(&"a{b,c".to_string()));
 }

@@ -25,6 +25,35 @@ const PLAIN_ENDINGS: [&str; 12] = [
     "com", "org", "info", "biz", "xyz", "top", "online", "site", "shop", "ng", "ru", "cn",
 ];
 
+/// Website endings that are almost never file or code endings ("alice444.evil.dev"). Read as links in plain
+/// text unless the name looks like code ("self.dev"). ".net", ".io", ".app" and ".me" stay out: "ASP.NET",
+/// "socket.io", "self.app" and "user.me" are everyday code words.
+/// ".click", ".live", ".page", ".link", ".blog" and ".co" stay out too: "button.click()", "user.profile.page",
+/// "torch.nn.link" and "np.random.co" are code. Two-part names with these endings ("evil.dev") are not read
+/// either, because "README.dev" is a file: only names of three parts or more ("alice444.evil.dev").
+const SITE_ENDINGS: [&str; 10] = [
+    "dev", "tech", "cloud", "store", "club", "website", "gov", "edu", "uk", "eu",
+];
+
+/// Words that start code, not website names: "self.dev", "this.page", "os.link".
+const CODE_WORDS: [&str; 16] = [
+    "self", "this", "os", "sys", "process", "window", "document", "config", "settings", "env",
+    "app", "module", "obj", "ctx", "req", "res",
+];
+
+/// True if a name with a rare ending is more likely code than a website: fewer than three parts, a part that
+/// is a code word ("self.config.dev"), a "_" (never in a website name), or "(" or "=" right after it.
+fn code_name(name: &str, after: &[char]) -> bool {
+    // the name's parts between the dots
+    let parts: Vec<&str> = name.split('.').collect();
+    // the first character after the name that isn't a space
+    let next = after.iter().find(|c| !c.is_whitespace());
+    parts.len() < 3
+        || parts.iter().any(|p| CODE_WORDS.contains(p))
+        || name.contains('_')
+        || matches!(next, Some('(' | '='))
+}
+
 /// "name.ending/" is a folder, not a website, for these file endings.
 const FILE_ENDINGS: [&str; 14] = [
     "js", "ts", "jsx", "tsx", "json", "html", "htm", "css", "txt", "yml", "yaml", "toml", "xml",
@@ -123,6 +152,19 @@ impl Links {
             if plain.contains('\\') {
                 plain = byte_escapes(&plain);
             }
+            // "https%3A%2F%2Fevil.example" inside an allowed link: %-codes read the way a redirect page reads them
+            // (again and again, for "%253A" and deeper, until nothing changes; at most 5 times)
+            for _ in 0..5 {
+                if let Some(decoded) = crate::decode::percent(&plain) {
+                    plain = decoded;
+                }
+            }
+            // still %-codes left after 5 rounds: something is hiding an address on purpose, so count it as a
+            // link to another site (fail closed)
+            if crate::decode::percent(&plain).is_some() {
+                out.push((start, end));
+                return first_only;
+            }
             // browsers drop these inside an address, and the soft hyphen in a website name
             plain.retain(|c| !matches!(c, '\t' | '\r' | '\n' | '\u{ad}'));
             if plain != raw
@@ -140,6 +182,10 @@ impl Links {
             if i == cs.len() || cs[i].is_whitespace() {
                 let coded = cs[start..i].iter().enumerate().any(|(k, &c)| {
                     c == '&'
+                        // a %-code: "%" and two hex digits
+                        || (c == '%'
+                            && cs.get(start + k + 1).is_some_and(char::is_ascii_hexdigit)
+                            && cs.get(start + k + 2).is_some_and(char::is_ascii_hexdigit))
                         || (c == '\\'
                             && cs.get(start + k + 1).is_some_and(|n| {
                                 matches!(n, 'u' | 'U' | 'x' | 'X') || n.is_digit(8)
@@ -199,7 +245,16 @@ impl Links {
                 i += 1;
                 continue;
             };
-            let carried = start < inside_until && start > 0 && matches!(cs[start - 1], '=' | '/');
+            // a bare name in an allowed link's own path ("mysite.com/docs/node.js") belongs to that link. A full
+            // link, or anything after "=" ("?to=https://evil.example"), is where the site may send the visitor
+            // next, so it is checked like any other link
+            let carried = start < inside_until
+                && start > 0
+                && cs[start - 1] == '/'
+                && host.kind == HostKind::Bare
+                && !host.sure
+                // "mysite.com/r/www.evil.example": a "www." name in a path is another website
+                && !cs[start..].iter().take(4).collect::<String>().eq_ignore_ascii_case("www.");
             let (verdict, host_end) = self.judge(cs, start, host);
             if verdict == Verdict::NotALink || carried {
                 i += 1;
@@ -354,7 +409,9 @@ impl Links {
                 HostKind::Bare => {
                     web && (name.starts_with("www.")
                         || PLAIN_ENDINGS.contains(&ending)
-                        || (opened && !FILE_ENDINGS.contains(&ending)))
+                        || (opened && !FILE_ENDINGS.contains(&ending))
+                        || (SITE_ENDINGS.contains(&ending)
+                            && !code_name(name, cs.get(end..).unwrap_or(&[]))))
                 }
             };
             if !link {
@@ -486,10 +543,13 @@ fn link_at(cs: &[char], i: usize) -> Option<(usize, Host)> {
     }
     // a bare name: a letter or digit that starts a new word
     let starts_word = c.is_alphanumeric()
-        && (i == 0 || {
-            let p = cs[i - 1];
-            !(p.is_alphanumeric() || "_-.@/\\".contains(p))
-        });
+        && (i == 0
+            || {
+                let p = cs[i - 1];
+                !(p.is_alphanumeric() || "_-.@/\\".contains(p))
+                // "/r/www.evil.example": a "www." name after "/" is a website, even inside a path
+                || (p == '/' && cs[i..].iter().take(4).collect::<String>().eq_ignore_ascii_case("www."))
+            });
     starts_word.then_some((
         i,
         Host {

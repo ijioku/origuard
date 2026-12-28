@@ -17,6 +17,80 @@ pub struct After {
     pub policy: Policy,
 }
 
+/// Kinds of tools that bring in outside text: the words that name what they read.
+/// A rule that names one reader of a kind counts every tool of that kind, so a reader the rule doesn't name
+/// ("fetch_page" when the rule says "read_web") still switches it on. This only makes rules stricter.
+const READER_KINDS: [&[&str]; 2] = [
+    // the web (and news feeds, which are web pages too)
+    &[
+        "web", "http", "https", "url", "urls", "page", "pages", "site", "sites", "website",
+        "websites", "webpage", "webpages", "browser", "internet", "html", "rss", "feed", "feeds",
+    ],
+    // mail and messages from outside
+    &[
+        "inbox", "email", "emails", "mail", "mails", "gmail", "outlook", "message", "messages",
+        "slack", "sms", "chat", "chats", "telegram", "whatsapp", "discord",
+    ],
+];
+
+/// Tool names that read the web on their own, with no other word: the standard MCP "fetch" tool, and
+/// browser-driving tools.
+const WEB_TOOL_WORDS: [&str; 7] = [
+    "fetch",
+    "navigate",
+    "puppeteer",
+    "playwright",
+    "selenium",
+    "wget",
+    "curl",
+];
+
+/// Words that mean a tool works on settings, counts or models, not on the text itself ("check_mail_settings").
+/// They count only at the end of a name, and only when no word in it surely reads ("read_web_page_count" reads).
+const NOT_TEXT_WORDS: [&str; 10] = [
+    "settings", "setting", "config", "count", "template", "templates", "schema", "models", "model",
+    "tools",
+];
+
+/// Words that surely mean a tool brings in text, whatever else its name says.
+const SURE_READ_WORDS: [&str; 6] = ["read", "fetch", "scrape", "crawl", "download", "browse"];
+
+/// Words that mean a tool reads or brings in text (not sends it).
+const READ_WORDS: [&str; 17] = [
+    "read", "get", "fetch", "load", "open", "view", "browse", "scrape", "crawl", "download",
+    "search", "list", "check", "pull", "curl", "wget", "navigate",
+];
+
+/// True if a tool name reads something of this kind ("fetch_page", "browser_open", "get_emails").
+fn reads_kind(name: &str, kind: &[&str]) -> bool {
+    // the name's words, split at "_", "-", "." and "*" ("browser_*" is the word "browser")
+    let words: Vec<&str> = name
+        .split(['_', '-', '.', '*'])
+        .filter(|w| !w.is_empty())
+        .collect();
+    // "check_mail_settings", "get_page_count": about settings or counts, not text from outside
+    if words.last().is_some_and(|w| NOT_TEXT_WORDS.contains(w))
+        && !words.iter().any(|w| SURE_READ_WORDS.contains(w))
+    {
+        return false;
+    }
+    // "fetch" alone (also as an MCP tool, "mcp__fetch__fetch"), or a browser-driving tool, reads the web
+    let web_tool = (words.iter().any(|w| WEB_TOOL_WORDS.contains(w))
+        && words.iter().all(|w| WEB_TOOL_WORDS.contains(w) || *w == "mcp"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "puppeteer" | "playwright" | "selenium"));
+    if web_tool && kind.contains(&"web") {
+        return true;
+    }
+    // a word saying what it reads, and a word saying it reads (a browser always reads)
+    let about = words.iter().any(|w| kind.contains(w));
+    let reads = words
+        .iter()
+        .any(|w| READ_WORDS.contains(w) || *w == "browser");
+    about && reads
+}
+
 /// True if a tool name fits the name in a rule. "readweb" also fits "read_web": a near miss here
 /// would switch the rule off without anyone noticing, and a match only ever makes things stricter.
 fn fits(name: &str, rule: &str) -> bool {
@@ -29,7 +103,11 @@ fn fits(name: &str, rule: &str) -> bool {
 impl After {
     /// True if running this tool switches the rule on.
     pub(crate) fn starts_with(&self, name: &str) -> bool {
+        // a tool named in the rule, or one of the same kind: "after read_web" also means after fetch_page
         self.sources.iter().any(|s| fits(name, s))
+            || READER_KINDS.iter().any(|kind| {
+                self.sources.iter().any(|s| reads_kind(s, kind)) && reads_kind(name, kind)
+            })
     }
 
     /// True if the rule is about this call. Without arguments, a rule with a "where" is skipped,

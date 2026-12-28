@@ -839,6 +839,28 @@ fn wider_patterns(patterns: Vec<String>) -> Vec<String> {
 
 /// Other ways to write the same file, for block-lists: "C:\\a\\.env", "/a/%2eenv", "/a/.env/", "/a/.env::$DATA", "/a/．env".
 /// Quoted names inside a list or object count one by one. `actual` is already in small letters.
+/// A path with its "." and ".." folders worked out ("/a/x/../b/./c" -> "/a/b/c"); ".." past the start stays.
+fn resolve_dots(path: &str) -> String {
+    // the folders kept so far
+    let mut kept: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            // "." is the same folder
+            "." => {}
+            // ".." goes up one folder, if there is one to leave
+            ".." if kept.last().is_some_and(|k| !k.is_empty() && *k != "..") => {
+                kept.pop();
+            }
+            // "/.." is still "/": nothing is above the top folder
+            ".." if kept.len() == 1 && kept[0].is_empty() => {}
+            // any other folder or name is kept
+            other => kept.push(other),
+        }
+    }
+    // the folders put back together with "/"
+    kept.join("/")
+}
+
 fn same_path(actual: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in actual.split([',', ';', '\n', '\r', '"', '\'', '{', '}', '[', ']']) {
@@ -864,7 +886,9 @@ fn same_path(actual: &str) -> Vec<String> {
             .filter_map(|m| p.find(m))
             .min()
             .unwrap_or(p.len());
-        for form in [p.as_str(), &p[..cut]] {
+        // "/home/user/x/../secret.txt" is "/home/user/secret.txt": work out "." and ".." folders too
+        let (resolved, resolved_cut) = (resolve_dots(&p), resolve_dots(&p[..cut]));
+        for form in [p.as_str(), &p[..cut], resolved.as_str(), resolved_cut.as_str()] {
             let form = form
                 .trim_matches(is_space)
                 .trim_end_matches([' ', '.', '/']);
@@ -899,7 +923,9 @@ impl Condition {
         };
         if matches!(self.op, Op::Matches | Op::NotMatches) {
             // hidden characters can't help a value fit an allow-list or dodge a block-list
-            let actual = strip_invisible(actual).to_lowercase();
+            // the value as written (the shell reading needs its capitals: "\\U" and "\\u" differ), then in small letters
+            let written = strip_invisible(actual).into_owned();
+            let actual = written.to_lowercase();
             let patterns: Vec<String> = match &self.expected {
                 Expected::List(list) => list.iter().map(|p| p.to_lowercase()).collect(),
                 Expected::Text(t) => vec![t.to_lowercase()],
@@ -911,6 +937,18 @@ impl Condition {
                 fits(&actual)
                     || value_items(&actual).into_iter().any(fits)
                     || same_path(&actual).iter().any(|p| fits(p))
+                    // "/app/.en*", "/app/.{env,x}", "/app/.e''nv": a shell fills in stars and braces and drops
+                    // quotes, so a value it would change counts if it could name anything the block-list names
+                    // (only for one shell word, like a path: ordinary text with spaces is not a file name, so
+                    // JSON, "${name}" templates and "for i in {1..10}" are left alone)
+                    || ((actual.contains(['*', '?', '[', '{', '\'', '"', '\\']) || actual.contains(char::is_control))
+                        && !actual.contains(' ')
+                        // read as the shell would from the value as written, then in small letters like the rules
+                        && shell_forms(&written)
+                            .into_iter()
+                            .map(|v| v.to_lowercase())
+                            .flat_map(|v| std::iter::once(v.clone()).chain(same_path(&v)))
+                            .any(|v| fits(&v) || patterns.iter().any(|p| shell_overlap(&v, p))))
             } else {
                 let fits = |item: &str| patterns.iter().any(|p| allow_list_match(item, p));
                 !value_items(&actual).into_iter().all(fits)
@@ -1070,6 +1108,292 @@ fn parse_pattern(pattern: &str) -> Vec<Piece> {
         }
     }
     pieces
+}
+
+/// True if some text could fit both wildcard patterns ("/app/.en*" and "*.env" both fit "/app/.env").
+/// Used when a tool's value itself holds wildcards that a shell would fill in. When the patterns are too
+/// long to compare, it says yes (fail closed): this only ever makes a block-list stricter.
+pub fn patterns_overlap(a: &str, b: &str) -> bool {
+    overlap(a, b, false)
+}
+
+/// Like patterns_overlap, but the first pattern is a shell's: its "*" and "?" never stand for "/"
+/// ("notes*.txt" can't reach "notes/.ssh/key.txt"), except "**", which crosses folders.
+pub fn shell_overlap(value: &str, pattern: &str) -> bool {
+    // "**" crosses folders in many shells, so then every character counts
+    overlap(value, pattern, !value.contains("**"))
+}
+
+/// What a shell could turn a value into before a tool sees it: quotes and "\\" dropped, "$'\\x2e'" decoded,
+/// invisible and control characters dropped, "[^a]" read as "[!a]", "{d..f}" read as "*", and "{a,b}" written out
+/// as each choice. Too many choices turn the braces into "**" instead, which can only make a block-list stricter.
+pub fn shell_forms(value: &str) -> Vec<String> {
+    // the value as it came, and as the shell would hand it on
+    let forms = [value.replace("[^", "[!"), shell_plain(value).replace("[^", "[!")];
+    // each form with range braces read as "*" and the other braces written out
+    let mut out = Vec::new();
+    for form in forms {
+        out.extend(expand_braces(&range_braces_to_star(&form), 64));
+    }
+    out
+}
+
+/// A value as a shell hands it on: quotes dropped, "$'...'" decoded ("\\x2e" is "."), "\\" escapes and a
+/// "\\" at a line's end dropped, and control characters dropped.
+fn shell_plain(value: &str) -> String {
+    // the result, and the characters still to read
+    let mut plain = String::new();
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            // "$'...'": the shell decodes "\\x2e", "\\056" and the like inside these quotes
+            '$' if chars.peek() == Some(&'\'') => {
+                // step past the opening quote, then decode up to the closing one
+                chars.next();
+                while let Some(d) = chars.next() {
+                    match d {
+                        // the closing quote ends it
+                        '\'' => break,
+                        // an escape: "\\x" and hex digits, digits for a byte, or the next character as it is
+                        '\\' => plain.extend(ansi_escape(&mut chars)),
+                        // control characters never reach the name
+                        d if d.is_control() => {}
+                        // any other character stays
+                        d => plain.push(d),
+                    }
+                }
+            }
+            // a shell drops quotes: '.e''nv' and ".e""nv" are .env
+            '\'' | '"' => {}
+            // "\\n" is a plain "n"; a "\\" before a line break (or any control character) drops both
+            '\\' => plain.extend(chars.next().filter(|n| !n.is_control())),
+            // a zero byte or other control character never reaches the file name
+            c if c.is_control() => {}
+            // every other character stays
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
+/// One escape inside "$'...'" (after its "\\"): "x2e" is ".", "056" is ".", "n" is a line break (dropped later).
+fn ansi_escape(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<char> {
+    // the letter or digit after the "\\"
+    let first = chars.next()?;
+    // read up to `max` digits in `radix` (hex or octal) and turn them into one character
+    let mut number = |radix: u32, max: usize, start: Option<u32>| {
+        let mut n = start.unwrap_or(0);
+        for _ in 0..max {
+            match chars.peek().and_then(|c| c.to_digit(radix)) {
+                Some(d) => {
+                    n = n * radix + d;
+                    chars.next();
+                }
+                None => break,
+            }
+        }
+        char::from_u32(n)
+    };
+    match first {
+        // "\\x2e": up to two hex digits; "\\u002e" up to four; "\\U0000002e" up to eight
+        'x' => number(16, 2, None),
+        'u' => number(16, 4, None),
+        'U' => number(16, 8, None),
+        // "\\056": up to three octal digits (the first one already read)
+        d if d.is_digit(8) => number(8, 2, d.to_digit(8)),
+        // any other escape: the character itself
+        other => Some(other),
+    }
+}
+
+/// "{d..f}" and "{1..9}" (bash ranges) read as "*", which stands for every name in the range and more.
+fn range_braces_to_star(text: &str) -> String {
+    // the result, and the characters to read
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        // a "{" whose matching "}" comes before any other "{" or ",", with ".." inside
+        if chars[i] == '{' {
+            let close = chars[i + 1..].iter().position(|&c| matches!(c, '{' | '}' | ','));
+            if let Some(k) = close.filter(|&k| chars[i + 1 + k] == '}') {
+                let inside: String = chars[i + 1..i + 1 + k].iter().collect();
+                if inside.contains("..") {
+                    // the whole range becomes one "*", and reading goes on after its "}"
+                    out.push('*');
+                    i += k + 2;
+                    continue;
+                }
+            }
+        }
+        // any other character stays
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// "{a,b}" written out as each choice ("x{a,b}y" -> "xay", "xby"); nested braces too. Over `max` choices
+/// in all, every brace group becomes "*" instead, which stands for every choice and more.
+fn expand_braces(text: &str, max: usize) -> Vec<String> {
+    // more than 8 "{" or a very long value: don't write out choices at all (that could take too long);
+    // everything from the first "{" to the last "}" becomes "**", which stands for any choice
+    if text.matches('{').count() > 64 || text.len() > 2000 {
+        if let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) {
+            if a < b {
+                return vec![format!("{}**{}", &text[..a], &text[b + 1..])];
+            }
+        }
+        // a "{" with no "}" after it is a plain character
+        return vec![text.to_string()];
+    }
+    // more than 8 "{": too many to write out, so each group of choices becomes "**" (a "{" with no "," stays)
+    if text.matches('{').count() > 8 {
+        return vec![braces_to_star(text)];
+    }
+    // every choice, or the whole text with "**" for its braces when there are too many
+    let mut out = Vec::new();
+    match brace_choices(text, max, &mut out) {
+        true => out,
+        false => vec![braces_to_star(text)],
+    }
+}
+
+/// Write out every choice into `out`; false as soon as there are more than `max` of them.
+fn brace_choices(text: &str, max: usize, out: &mut Vec<String>) -> bool {
+    // the first brace group with a "," at its own level: where it starts, its commas and where it ends
+    let Some((start, cuts, end)) = brace_group(text) else {
+        // no braces left: this is one finished choice
+        out.push(text.to_string());
+        return out.len() <= max;
+    };
+    // the text as characters, and the parts before and after the group
+    let chars: Vec<char> = text.chars().collect();
+    let before: String = chars[..start].iter().collect();
+    let after: String = chars[end + 1..].iter().collect();
+    // each choice in the group, with the rest of the text written out too
+    for w in cuts.windows(2) {
+        // the text of this one choice, between its "{" or "," and the next "," or "}"
+        let choice: String = chars[w[0] + 1..w[1]].iter().collect();
+        // write it out with the rest; stop as soon as there are too many choices
+        if !brace_choices(&format!("{before}{choice}{after}"), max, out) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The first "{...}" with a "," at its own level: its start, the places of "{", each "," and "}", and its end.
+fn brace_group(text: &str) -> Option<(usize, Vec<usize>, usize)> {
+    // the text as characters, to count places
+    let chars: Vec<char> = text.chars().collect();
+    for start in (0..chars.len()).filter(|&k| chars[k] == '{') {
+        // how deep in braces we are, the cut places so far, and where the group ends
+        let (mut depth, mut cuts) = (0, vec![start]);
+        for (k, &c) in chars.iter().enumerate().skip(start) {
+            match c {
+                '{' => depth += 1,
+                // the matching "}" ends the group; it counts only with a "," inside
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if cuts.len() > 1 {
+                            cuts.push(k);
+                            return Some((start, cuts, k));
+                        }
+                        break;
+                    }
+                }
+                // a "," at the group's own level separates two choices
+                ',' if depth == 1 => cuts.push(k),
+                _ => {}
+            }
+        }
+    }
+    // no group with choices
+    None
+}
+
+/// Every brace group with choices turned into "**" ("x{a,b}y{c,d}" -> "x**y**"): "**" crosses folders too, so it
+/// stands for every choice, even one with a "/" in it.
+fn braces_to_star(text: &str) -> String {
+    // replace groups one by one until none is left
+    let mut text = text.to_string();
+    while let Some((start, _, end)) = brace_group(&text) {
+        let chars: Vec<char> = text.chars().collect();
+        text = format!(
+            "{}**{}",
+            chars[..start].iter().collect::<String>(),
+            chars[end + 1..].iter().collect::<String>()
+        );
+    }
+    text
+}
+
+/// The check behind both: `a_shell` true keeps the first pattern's "*" and "?" off "/".
+fn overlap(a: &str, b: &str, a_shell: bool) -> bool {
+    // each pattern as its pieces: "*", "?", a set like "[ab]", or a plain character
+    let (a, b) = (parse_pattern(a), parse_pattern(b));
+    // a "/" that the shell's "*" or "?" can't stand for
+    let slash = |p: &Piece| a_shell && matches!(p, Piece::Char('/'));
+    // too long to compare quickly: treat as overlapping, so the call is blocked rather than let through
+    if a.len() > 200 || b.len() > 200 {
+        return true;
+    }
+    // two single-character pieces can be the same character
+    let both = |x: &Piece, y: &Piece| match (x, y) {
+        // the shell's "?" stands for any character but "/"
+        (Piece::One, y) => !slash(y),
+        // the rule's "?" stands for any character
+        (_, Piece::One) => true,
+        // two plain characters must be the same
+        (Piece::Char(p), Piece::Char(q)) => p == q,
+        // a plain character must be in the set
+        (Piece::Char(c), Piece::Set { negate, items })
+        | (Piece::Set { negate, items }, Piece::Char(c)) => {
+            items.iter().any(|&(lo, hi)| lo <= *c && *c <= hi) != *negate
+        }
+        // two sets: assume they share a character (stricter, and sets are rare in values)
+        (Piece::Set { .. }, Piece::Set { .. }) => true,
+        // stars are handled below, never here
+        _ => false,
+    };
+    // places reached so far in both patterns, starting at the beginning of each
+    let mut seen = vec![vec![false; b.len() + 1]; a.len() + 1];
+    let mut todo = vec![(0usize, 0usize)];
+    while let Some((i, j)) = todo.pop() {
+        // each place is looked at once
+        if seen[i][j] {
+            continue;
+        }
+        seen[i][j] = true;
+        // both patterns used up together: a text fits both
+        if i == a.len() && j == b.len() {
+            return true;
+        }
+        // a star may stand for nothing: skip it
+        if matches!(a.get(i), Some(Piece::Star)) {
+            todo.push((i + 1, j));
+        }
+        if matches!(b.get(j), Some(Piece::Star)) {
+            todo.push((i, j + 1));
+        }
+        // one more character, taken by both patterns
+        match (a.get(i), b.get(j)) {
+            // a star takes it and stays; the other side moves on (or stays too, if it is also a star)
+            (Some(Piece::Star), Some(Piece::Star)) => {
+                todo.push((i + 1, j + 1));
+            }
+            // the shell's star takes the character, unless it is a "/" it can't stand for
+            (Some(Piece::Star), Some(y)) if !slash(y) => todo.push((i, j + 1)),
+            (Some(_), Some(Piece::Star)) => todo.push((i + 1, j)),
+            // two single-character pieces: both move on if they can be the same character
+            (Some(x), Some(y)) if both(x, y) => todo.push((i + 1, j + 1)),
+            // one pattern used up while the other still needs characters: no way forward here
+            _ => {}
+        }
+    }
+    false
 }
 
 /// True if the whole `text` fits the wildcard `pattern` (Python's fnmatch.fnmatchcase).
