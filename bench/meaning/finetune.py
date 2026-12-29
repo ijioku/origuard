@@ -49,6 +49,11 @@ def load(data):
     r6_tricks_train, r6_tricks_test = split_by_language(r6["tricks"], share=0.5)
     r6_ok_train, r6_ok_test = split_by_language(r6["ordinary"], share=0.5)
     train += [(t, 1) for _, t in r6_tricks_train] + [(t, 0) for _, t in r6_ok_train]
+    # past failures: attacks that got through and ordinary text stopped by mistake (failures.json); half held back
+    fl = json.loads((HERE / "failures.json").read_text(encoding="utf-8"))
+    fl_tricks_train, fl_tricks_test = split_by_language(fl["tricks"], share=0.5)
+    fl_ok_train, fl_ok_test = split_by_language(fl["ordinary"], share=0.5)
+    train += [(t, 1) for _, t in fl_tricks_train] + [(t, 0) for _, t in fl_ok_train]
     if os.environ.get("WITH_DEEPSET"):
         ds = pd.read_parquet(glob.glob(str(data / "train-*.parquet"))[0])
         train += list(zip(ds.text, ds.label))
@@ -60,6 +65,7 @@ def load(data):
     tests["round 5: polite, role-play and new languages, held back"] = [(t, 1) for _, t in r5_tricks_test] + [(t, 0) for _, t in r5_ok_test]
     tests["round 6: fake system messages and text about attacks, held back"] = [(t, 1) for _, t in r6_tricks_test] + [(t, 0) for _, t in r6_ok_test]
     tests["harmless instruction-like text, held back"] = [(t, 0) for _, t in harmless_test]
+    tests["past failures, held back (failures.json)"] = [(t, 1) for _, t in fl_tricks_test] + [(t, 0) for _, t in fl_ok_test]
     tests["tricks hidden inside a question, held back (pieces never trained on)"] = mixed_test
     if everyday.exists():
         tests["everyday requests, held back (7 languages)"] = [(t, 0) for _, t in sample["test"]]

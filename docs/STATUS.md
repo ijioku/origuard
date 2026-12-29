@@ -37,6 +37,9 @@ A short handoff note: what works, what's next, and how to check it. Update it wi
 - **Builds:** CI builds wheels and npm packages for Windows, macOS (Intel and Apple), and Linux (x64 and ARM). Nothing is published to PyPI or npm yet; ask the owner first.
 - **Licence:** FSL-1.1-ALv2. Paid features will live in a separate package behind a signed licence key.
 
+- **Training on past failures** (29 Dec): `bench/meaning/failures.json` holds attacks that got past the guard and
+  ordinary texts next to them; `finetune.py` trains the meaning brain on half and holds back half to check it got better.
+
 ## Next (roadmap phases)
 
 1. **Phase 1 is done.** Publishing to PyPI and npm waits until the owner says yes (not yet, as of 15 Dec).
